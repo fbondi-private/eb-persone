@@ -76,6 +76,7 @@
     if (/persone_codice_fiscale_key/.test(m)) return T.err_cf_usato;
     if (/persone_codice_fiscale_check/.test(m)) return T.err_cf_non_valido;
     if (/persone_numero_avs_check/.test(m)) return T.err_avs_non_valido;
+    if (/persone_scadenza_contratto_check/.test(m)) return T.err_scadenza_prima;
     if (/row-level security|permission denied/.test(m)) return T.err_non_autorizzato;
     return T.err_generico;
   }
@@ -419,6 +420,14 @@
 
   // ============================================================ persone
   let elencoPersone = [];
+  // tempo determinato: in evidenza negli ultimi 60 giorni, in rosso se già scaduto
+  function contratto(p) {
+    if (p.tipo_contratto !== 'determinato' || !p.scadenza_contratto) return null;
+    const giorni = (new Date(p.scadenza_contratto + 'T00:00:00') - new Date(oggi() + 'T00:00:00')) / 86400000;
+    const classe = giorni < 0 ? 'rifiutata' : giorni <= 60 ? 'richiesta' : 'info';
+    return el('span', { class: 'stato ' + classe },
+      (giorni < 0 ? T.td_scaduto : T.td_fino)(data(p.scadenza_contratto)));
+  }
   async function vistaPersone(main) {
     elencoPersone = await rpc('persone_elenco');
     const righe = elencoPersone.map(p => el('tr', { class: 'cliccabile', tabindex: '0',
@@ -430,12 +439,12 @@
       el('td', {}, p.email),
       el('td', {}, p.collegato ? el('span', { class: 'stato approvata' }, T.collegato)
                                : el('span', { class: 'stato info' }, T.da_invitare)),
-      el('td', {}, p.attivo ? '' : el('span', { class: 'stato annullata' }, T.non_attivo))));
+      el('td', {}, p.attivo ? contratto(p) : el('span', { class: 'stato annullata' }, T.non_attivo))));
     main.replaceChildren(
       el('div', { class: 'sezione-testa' }, el('h1', {}, T.sez_persone),
         el('div', { class: 'strumenti' }, gestore()
           ? el('button', { class: 'btn primary', type: 'button', onclick: () => apriScheda(null) }, T.nuova_persona) : null)),
-      el('div', { class: 'card' }, tabella([T.persona, T.societa, T.email, T.accesso, ''], righe)));
+      el('div', { class: 'card' }, tabella([T.persona, T.societa, T.email, T.accesso, T.contratto], righe)));
   }
 
   function chiudiPannello() {
@@ -476,6 +485,10 @@
       numero_avs: el('input', { type: 'text', value: p.numero_avs || '', placeholder: '756.1234.5678.97', disabled: !modifica }),
       data_assunzione: el('input', { type: 'date', value: p.data_assunzione || '', disabled: !modifica }),
       data_cessazione: el('input', { type: 'date', value: p.data_cessazione || '', disabled: !modifica }),
+      tipo_contratto: el('select', { disabled: !modifica }, el('option', { value: '' }, '–'),
+        ['indeterminato', 'determinato'].map(t =>
+          el('option', { value: t, selected: t === p.tipo_contratto }, T['tempo_' + t]))),
+      scadenza_contratto: el('input', { type: 'date', value: p.scadenza_contratto || '', disabled: !modifica }),
       attivo: el('input', { type: 'checkbox', checked: p.attivo !== false, disabled: !modifica }),
       diritto: el('input', { type: 'number', step: '0.5', min: '0', value: p.diritto_ferie_annuo ?? '', disabled: !modifica }),
     };
@@ -488,6 +501,12 @@
                                cAvs.hidden = f.societa.value !== 'CH' && !f.numero_avs.value; };
     f.societa.addEventListener('change', perSocieta);
     perSocieta();
+    // la scadenza si vede (ed è obbligatoria) solo per il tempo determinato
+    const cScadenza = campo(T.scadenza_contratto, f.scadenza_contratto);
+    const perContratto = () => { const td = f.tipo_contratto.value === 'determinato';
+                                 cScadenza.hidden = !td; f.scadenza_contratto.required = td; };
+    f.tipo_contratto.addEventListener('change', perContratto);
+    perContratto();
     const msg = el('p', { class: 'msg', role: 'status' });
     const formScheda = el('form', { class: 'card', onsubmit: async e => {
       e.preventDefault();
@@ -499,6 +518,8 @@
           societa: f.societa.value, dipendente: f.dipendente.checked,
           codice_fiscale: f.codice_fiscale.value, numero_avs: f.numero_avs.value,
           data_assunzione: f.data_assunzione.value, data_cessazione: f.data_cessazione.value,
+          tipo_contratto: f.tipo_contratto.value,
+          scadenza_contratto: f.tipo_contratto.value === 'determinato' ? f.scadenza_contratto.value : '',
           attivo: f.attivo.checked, diritto_ferie_annuo: f.diritto.value,
           ore_settimana: ore.map(i => Number(i.value || 0)) } });
         avviso(T.salvato);
@@ -513,7 +534,9 @@
         campo(T.cognome, f.cognome), campo(T.nome, f.nome), campo(T.email, f.email),
         campo(T.qualifica, f.qualifica),
         campo(T.societa, f.societa), el('label', { class: 'campo spunta' }, f.dipendente, T.dipendente),
-        cCf, cAvs, campo(T.assunzione, f.data_assunzione), campo(T.cessazione, f.data_cessazione),
+        cCf, cAvs, campo(T.assunzione, f.data_assunzione),
+        campo(T.contratto, f.tipo_contratto), cScadenza,
+        campo(T.cessazione, f.data_cessazione),
         el('label', { class: 'campo spunta' }, f.attivo, T.attivo),
         campo(T.diritto, f.diritto),
         el('div', { class: 'campo largo' }, T.orario, el('div', { class: 'orario' },

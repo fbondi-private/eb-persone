@@ -82,6 +82,11 @@ window.TESTI = {
     err_cf_usato: 'Questo codice fiscale è già usato da un\'altra scheda.',
     err_cf_non_valido: 'Il codice fiscale deve avere 16 lettere e cifre.',
     err_avs_non_valido: 'Il numero AVS deve avere la forma 756.1234.5678.97.',
+    err_scadenza_mancante: 'Per il tempo determinato serve la data di scadenza del contratto.',
+    err_scadenza_prima: 'La scadenza del contratto non può essere prima della data di assunzione.',
+    contratto: 'Contratto', tempo_indeterminato: 'Tempo indeterminato', tempo_determinato: 'Tempo determinato',
+    scadenza_contratto: 'Scadenza del contratto',
+    td_fino: d => `Tempo determinato fino al ${d}`, td_scaduto: d => `Contratto scaduto il ${d}`,
     err_generico: 'Operazione non riuscita.',
     err_date: 'La data di fine viene prima di quella di inizio.',
 
@@ -213,6 +218,11 @@ window.TESTI = {
     err_cf_usato: 'This tax code is already used by another record.',
     err_cf_non_valido: 'The Italian tax code has 16 letters and digits.',
     err_avs_non_valido: 'The AHV number looks like 756.1234.5678.97.',
+    err_scadenza_mancante: 'A fixed-term contract needs an end date.',
+    err_scadenza_prima: 'The contract end date cannot be before the start date.',
+    contratto: 'Contract', tempo_indeterminato: 'Permanent', tempo_determinato: 'Fixed-term',
+    scadenza_contratto: 'Contract end date',
+    td_fino: d => `Fixed-term until ${d}`, td_scaduto: d => `Contract ended on ${d}`,
     err_generico: 'The action did not succeed.',
     err_date: 'The end date is before the start date.',
 
