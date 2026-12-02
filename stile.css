@@ -186,3 +186,54 @@ select.filtro{width:auto}
 /* collaboratori esterni: la nota che non c'è vincolo di subordinazione */
 .nota-autonomo{background:var(--accent-soft); color:var(--accent-ink); border-radius:10px; padding:10px 12px;
   font-size:13.5px; line-height:1.45; margin:0}
+
+/* ---------- note spese ---------- */
+.stato.nota-bozza{background:var(--line-soft); color:var(--muted)}
+.stato.nota-inviata{background:var(--warn-soft); color:var(--warn)}
+.stato.nota-da_correggere{background:var(--neg-soft); color:var(--neg)}
+.stato.nota-approvata{background:var(--pos-soft); color:var(--pos)}
+.stato.nota-rimborsata{background:var(--accent-soft); color:var(--accent-ink)}
+.stato.nota-respinta{background:var(--neg-soft); color:var(--neg)}
+.zona-ricevute{border:2px dashed var(--line); border-radius:var(--r); padding:20px 16px; text-align:center; transition:background .15s}
+.zona-ricevute h2{margin:0 0 4px}
+.zona-ricevute.sopra{border-color:var(--accent); background:var(--accent-soft)}
+.coda{list-style:none; padding:0; margin:14px 0 0; text-align:left}
+.coda li{display:flex; justify-content:space-between; gap:12px; padding:6px 0; border-bottom:1px solid var(--line-soft); font-size:13.5px}
+.coda .nome-file{overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0}
+.esito{color:var(--muted); white-space:nowrap}
+.esito.ok{color:var(--pos)} .esito.err{color:var(--neg)} .esito.attenzione{color:var(--warn)}
+.sotto.attenzione, .attenzione{color:var(--warn)}
+.pannello.largo{width:min(920px, 100%)}
+.riepilogo-nota{display:flex; gap:24px; flex-wrap:wrap; align-items:flex-start; margin:0 0 12px}
+.riepilogo-nota .cifra{font-size:20px; font-weight:650; font-variant-numeric:tabular-nums}
+.spesa{display:grid; grid-template-columns:72px minmax(0,1fr) auto; gap:12px; padding:12px 0; border-bottom:1px solid var(--line-soft); align-items:start}
+.spesa:last-child{border-bottom:0}
+.spesa.segnata{background:var(--neg-soft); border-radius:8px; padding:12px 8px}
+.spesa .mini{width:72px; height:72px; border-radius:8px; border:1px solid var(--line); background:var(--surface-2); display:flex;
+  align-items:center; justify-content:center; font-size:11px; color:var(--muted); overflow:hidden; padding:0; cursor:pointer; text-align:center}
+.spesa .mini.vuota{cursor:default}
+.spesa .mini img{width:100%; height:100%; object-fit:cover}
+.spesa .destra{text-align:right}
+.spesa .importo{font-weight:650; font-variant-numeric:tabular-nums; white-space:nowrap}
+.spesa .bottoni{display:flex; gap:4px; justify-content:flex-end; flex-wrap:wrap; margin-top:6px}
+.chip{display:inline-block; padding:1px 8px; border-radius:9px; font-size:11.5px; font-weight:600; margin:5px 4px 0 0;
+  background:var(--warn-soft); color:var(--warn)}
+.chip.info{background:var(--line-soft); color:var(--muted)} .chip.neg{background:var(--neg-soft); color:var(--neg)}
+.commento{margin:6px 0 0; font-size:13px; color:var(--neg)}
+.card.evidenza{border-color:var(--accent)}
+.modulo-spesa{display:grid; grid-template-columns:minmax(0,1fr) 240px; gap:16px; align-items:start}
+.anteprima-box:empty{display:none}
+.anteprima-ricevuta{display:block; max-width:100%; max-height:440px; border-radius:8px; border:1px solid var(--line); cursor:zoom-in; margin-top:8px}
+.letto{background:var(--surface-2); border:1px solid var(--line); border-radius:8px; padding:8px 10px; font-size:13px; color:var(--ink-2); margin:0}
+.avviso-riga{margin:4px 0 0; font-size:13px; color:var(--warn)}
+.avviso-riga.neg{color:var(--neg)} .avviso-riga.info{color:var(--muted)}
+.camera-video{display:block; width:100%; max-height:60vh; background:#000; border-radius:10px}
+.scatti{display:flex; gap:8px; flex-wrap:wrap; margin-top:10px}
+.scatti img{width:84px; height:84px; object-fit:cover; border-radius:8px; border:1px solid var(--line)}
+@media (max-width:760px){
+  .modulo-spesa{grid-template-columns:1fr}
+  .spesa{grid-template-columns:56px minmax(0,1fr)}
+  .spesa .mini{width:56px; height:56px}
+  .spesa .destra{grid-column:2; text-align:left}
+  .spesa .bottoni{justify-content:flex-start}
+}

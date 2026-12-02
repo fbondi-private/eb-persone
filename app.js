@@ -79,6 +79,8 @@
     if (/persone_scadenza_contratto_check/.test(m)) return T.err_scadenza_prima;
     if (/persone_collaboratore_check/.test(m)) return T.err_collaboratore_societa;
     if (/partita_iva_check/.test(m)) return T.err_partita_iva;
+    if (/spese_check/.test(m)) return T.err_spesa_incompleta;
+    if (/veicoli_.*check/.test(m)) return T.err_veicolo;
     if (/row-level security|permission denied/.test(m)) return T.err_non_autorizzato;
     return T.err_generico;
   }
@@ -146,7 +148,10 @@
     { id: 'disponibilita', t: 'sez_disponibilita', se: collaboratore, vista: vistaDisponibilita },
     { id: 'documenti', t: 'sez_documenti', se: () => dipendente() || collaboratore(), vista: vistaDocumenti },
     { id: 'ore', t: 'sez_ore', se: dipendente, vista: vistaOre },
+    // note spese: le proprie (dipendenti e direzione) e quelle di tutti (ufficio personale, consulente)
+    { id: 'spese', t: 'sez_spese', se: () => puoNoteSpese(), vista: vistaSpese },
     { id: 'richieste', t: 'sez_richieste', se: () => gestore() || consulente(), vista: vistaRichieste },
+    { id: 'note', t: 'sez_note', se: () => gestore() || consulente(), vista: vistaNoteUfficio },
     { id: 'indisponibilita', t: 'sez_indisponibilita', se: gestore, vista: vistaIndisponibilita },
     { id: 'persone', t: 'sez_persone', se: () => gestore() || consulente(), vista: vistaPersone },
     { id: 'archivio', t: 'sez_archivio', se: () => gestore() || consulente(), vista: vistaArchivio },
@@ -177,6 +182,7 @@
       const b = el('button', { class: 'scheda-btn', type: 'button', 'aria-current': s === att ? 'page' : null,
         onclick: () => { location.hash = s.id; } }, T[s.t]);
       if (s.id === 'richieste' && daDecidere > 0 && gestore()) b.append(el('span', { class: 'conta' }, daDecidere));
+      if (s.id === 'note' && noteDaApprovare > 0 && gestore()) b.append(el('span', { class: 'conta' }, noteDaApprovare));
       nav.append(b);
     }
   }
@@ -200,6 +206,7 @@
       const r = await rpc('richieste_elenco', { solo_stato: 'richiesta' });
       daDecidere = r.filter(x => x.puoi_decidere).length;
     } catch (e) { daDecidere = 0; }
+    try { noteDaApprovare = (await rpc('note_elenco', { solo: 'da_approvare' })).length; } catch (e) { noteDaApprovare = 0; }
   }
 
   // ======================================================= le mie assenze
@@ -528,10 +535,20 @@
         : [el('div', { class: 'card' }, el('p', { class: 'vuoto' }, T.nessuno))]));
   }
 
+  // alChiudere: cosa fare quando il pannello si chiude (per esempio spegnere la fotocamera)
+  let alChiudere = null;
   function chiudiPannello() {
     const v = document.querySelector('.velo');
     if (v) v.remove();
     document.removeEventListener('keydown', escPannello);
+    if (alChiudere) { const f = alChiudere; alChiudere = null; f(); }
+  }
+  function apriVelo(pannello, chiusura) {
+    chiudiPannello();
+    const velo = el('div', { class: 'velo', onclick: e => { if (e.target === velo) chiudiPannello(); } }, pannello);
+    document.body.append(velo);
+    document.addEventListener('keydown', escPannello);
+    alChiudere = chiusura || null;
   }
   function escPannello(e) { if (e.key === 'Escape') chiudiPannello(); }
 
@@ -952,6 +969,728 @@
       el('div', { class: 'card' }, tabella([T.societa, T.persona, { t: T.ore_contratto, c: 'num' }, { t: T.ore_lavorate, c: 'num' },
         { t: T.ferie_permessi, c: 'num' }, { t: T.altre_assenze, c: 'num' }, { t: T.ferie_residue, c: 'num' },
         { t: T.permessi_residui, c: 'num' }], righe)));
+  }
+
+  // ========================================================= note spese
+  // Migrazione 11 e funzione «leggi_ricevuta». Il percorso:
+  // ricevute (file, trascinate o fotocamera) → lettura automatica con Claude →
+  // spesa «da confermare» → la persona controlla e conferma → nota inviata →
+  // approvata dall'ufficio personale → rimborsata (busta paga per i dipendenti
+  // della SRL, bonifico per gli altri). La bozza della società si crea da sola.
+  const RICEVUTE = 'ricevute';
+  // gli stessi codici di hr.categorie_spesa
+  const CATEGORIE_SPESA = ['ristorante', 'hotel', 'aereo', 'treno', 'trasporto_pubblico', 'taxi', 'noleggio_auto',
+    'carburante', 'pedaggio', 'parcheggio', 'chilometri', 'telefono', 'materiali', 'altro'];
+  // Italia: esenti per il dipendente solo se pagate in modo tracciabile (art. 51 c. 5 TUIR)
+  const TRACCIABILI_IT = ['ristorante', 'hotel', 'aereo', 'treno', 'trasporto_pubblico', 'taxi', 'noleggio_auto'];
+  const VALUTA_SOCIETA = { IT: 'EUR', CH: 'CHF', UK: 'GBP', US: 'USD' };
+  const VALUTE = ['EUR', 'CHF', 'GBP', 'USD', 'DKK', 'SEK', 'NOK', 'PLN', 'CZK', 'HUF', 'RON', 'JPY', 'CAD', 'AUD', 'AED'];
+  const PAESI = ['IT', 'CH', 'GB', 'US', 'FR', 'DE', 'ES', 'PT', 'NL', 'BE', 'AT', 'IE', 'DK', 'SE', 'NO', 'PL', 'CZ', 'GR', 'AE'];
+  const PAGAMENTI = ['carta_personale', 'contanti', 'bonifico', 'carta_aziendale', 'altro'];
+  // tariffe chilometriche di riferimento per un veicolo nuovo (in Italia: costo ACI del modello)
+  const TARIFFA_PAESE = { CH: [0.70, 'CHF', 'km'], GB: [0.45, 'GBP', 'mi'], US: [0.725, 'USD', 'mi'], IT: [null, 'EUR', 'km'] };
+  const puoNoteSpese = () => !collaboratore() && !!profilo.persona && (dipendente() || ha('direzione') || gestore());
+  const soldi = (n, v) => (n == null || n === '' ? '–'
+    : new Intl.NumberFormat(loc(), { style: 'currency', currency: v || 'EUR' }).format(Number(n)));
+  const nomeCategoria = c => (c ? T['spesa_' + c] || c : '–');
+  // le tariffe chilometriche hanno fino a quattro decimali (ACI: 0,5673 €/km)
+  const num4 = n => new Intl.NumberFormat(loc(), { maximumFractionDigits: 4 }).format(Number(n));
+  const statoNota = s => el('span', { class: 'stato nota-' + s }, T['nota_' + s] || s);
+  const paeseSocieta = id => (societa.find(s => s.id === id) || {}).paese;
+  const casuale = () => Array.from(crypto.getRandomValues(new Uint8Array(4)), b => b.toString(16).padStart(2, '0')).join('');
+  let elencoNote = [];
+  let socSpese = null;
+  let noteDaApprovare = 0;
+
+  // funzione sul server (Edge Function): l'errore arriva come { errore: '...' }
+  async function funzione(nome, corpo) {
+    const { data: d, error } = await sb.functions.invoke(nome, { body: corpo });
+    if (error) {
+      let m = error.message || 'errore';
+      try { const j = await error.context.json(); if (j && j.errore) m = j.errore; } catch (e) { /* resta il messaggio */ }
+      throw new Error(m);
+    }
+    return d;
+  }
+
+  // le foto si rimpiccioliscono (lato lungo 2200 px, JPEG) prima di caricarle:
+  // restano leggibili, pesano meno, e i formati del telefono (HEIC) diventano JPEG
+  async function immagine(f) {
+    try { return await createImageBitmap(f); } catch (e) { /* si prova con <img> (Safari e HEIC) */ }
+    const url = URL.createObjectURL(f);
+    try { const im = new Image(); im.src = url; await im.decode(); return im; }
+    catch (e) { throw new Error('formato_non_supportato'); }
+    finally { setTimeout(() => URL.revokeObjectURL(url), 2000); }
+  }
+  async function preparaFile(f) {
+    if (f.type === 'application/pdf' || /\.pdf$/i.test(f.name || '')) return { blob: f, tipo: 'application/pdf', est: 'pdf' };
+    const img = await immagine(f);
+    const w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
+    const k = Math.min(1, 2200 / Math.max(w, h));
+    const c = document.createElement('canvas');
+    c.width = Math.round(w * k); c.height = Math.round(h * k);
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.85));
+    if (!blob) throw new Error('formato_non_supportato');
+    return { blob, tipo: 'image/jpeg', est: 'jpg' };
+  }
+  async function impronta(blob) {
+    const h = await crypto.subtle.digest('SHA-256', await blob.arrayBuffer());
+    return Array.from(new Uint8Array(h), b => b.toString(16).padStart(2, '0')).join('');
+  }
+
+  // la bozza della società: quella aperta, o una nuova
+  async function bozzaPer(soc) {
+    const b = elencoNote.find(n => n.mia && n.stato === 'bozza' && n.societa === soc);
+    if (b) return b;
+    const titolo = `${nomeSocieta(soc)} · ${new Date().toLocaleDateString(loc(), { month: 'long', year: 'numeric' })}`;
+    const id = await rpc('nota_crea', { soc, titolo, valuta: VALUTA_SOCIETA[soc] || 'EUR' });
+    elencoNote = await rpc('note_elenco', { solo: 'mie' });
+    return elencoNote.find(n => n.id === id) || { id, valuta: VALUTA_SOCIETA[soc] || 'EUR', societa: soc };
+  }
+
+  async function cambioBce(giorno, da, a) {
+    if (!da || !a || da === a) return { cambio: 1, fonte: null };
+    try { return await funzione('leggi_ricevuta', { azione: 'cambio', data: giorno || oggi(), da, a }); }
+    catch (e) { return null; }
+  }
+
+  // quello che ha letto Claude diventa una spesa ancora da confermare
+  async function applicaLettura(sid, nota, l) {
+    const dati = { id: sid, nota_id: nota.id, letta: l, confermata: false };
+    if (l.leggibile) {
+      Object.assign(dati, { data: l.data, categoria: l.categoria, descrizione: l.descrizione, esercente: l.esercente,
+        paese: l.paese, importo: l.totale, valuta: l.valuta || nota.valuta, iva: l.iva,
+        pagato_con: l.pagamento === 'contanti' ? 'contanti' : l.pagamento === 'carta' ? 'carta_personale' : null });
+      if (dati.valuta !== nota.valuta) {
+        const c = await cambioBce(l.data, dati.valuta, nota.valuta);
+        if (c) { dati.cambio = c.cambio; dati.cambio_fonte = c.fonte; }
+      }
+    }
+    await rpc('spesa_salva', { dati });
+  }
+
+  // carica una o più ricevute nella bozza della società e le fa leggere
+  async function caricaRicevute(files, soc, box, dopo) {
+    if (!files.length) return;
+    const lista = el('ul', { class: 'coda' });
+    box.replaceChildren(lista);
+    box.hidden = false;
+    let nota;
+    try { nota = await bozzaPer(soc); } catch (e) { errore(e); return; }
+    for (const f of files) {
+      const stato_ = el('span', { class: 'esito' }, T.preparo);
+      lista.append(el('li', {}, el('span', { class: 'nome-file' }, f.name || T.foto), stato_));
+      const esito = (t, cls) => { stato_.textContent = t; stato_.className = 'esito ' + (cls || ''); };
+      try {
+        if (f.size > 30 * 1024 * 1024) throw new Error('file_troppo_grande');
+        const p = await preparaFile(f);
+        if (p.blob.size > 10 * 1024 * 1024) throw new Error('file_troppo_grande');
+        const imp = await impronta(p.blob);
+        // la stessa ricevuta già caricata: non si carica due volte
+        const stessa = (await rpc('spese_doppie', { impronta: imp })).find(x => x.stessa_ricevuta);
+        if (stessa) { esito(T.gia_caricata(stessa.numero), 'attenzione'); continue; }
+        esito(T.carico_file);
+        const percorso = `${profilo.persona.id}/${oggi().replace(/-/g, '')}-${casuale()}.${p.est}`;
+        const { error } = await sb.storage.from(RICEVUTE).upload(percorso, p.blob, { contentType: p.tipo, upsert: false });
+        if (error) throw error;
+        const sid = await rpc('spesa_salva', { dati: { nota_id: nota.id, ricevuta: percorso, impronta: imp } });
+        esito(T.leggo);
+        try {
+          const r = await funzione('leggi_ricevuta', { azione: 'leggi', percorso });
+          await applicaLettura(sid, nota, r.letta);
+          esito(r.letta.leggibile ? T.letta_ok : T.letta_no, r.letta.leggibile ? 'ok' : 'attenzione');
+        } catch (e) {
+          esito(e.message === 'lettura_non_configurata' ? T.lettura_spenta : T.letta_no, 'attenzione');
+        }
+      } catch (e) {
+        esito(messaggioErrore(e), 'err');
+      }
+    }
+    dopo(nota.id);
+  }
+
+  // fotocamera: sul telefono si apre quella del telefono; sul Mac la webcam o
+  // l'iPhone (Continuity Camera). Si scattano più ricevute di fila.
+  const telefono = () => window.matchMedia('(pointer:coarse)').matches;
+  function apriFotocamera(fatto) {
+    if (telefono() || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      const inp = el('input', { type: 'file', accept: 'image/*', capture: 'environment', hidden: true });
+      inp.addEventListener('change', () => { const f = Array.from(inp.files); inp.remove(); fatto(f); });
+      document.body.append(inp);
+      inp.click();
+      return;
+    }
+    const video = el('video', { class: 'camera-video', autoplay: true, playsinline: true, muted: true });
+    const scatti = [];
+    const miniature = el('div', { class: 'scatti' });
+    const scelta = el('select', { class: 'filtro', 'aria-label': T.fotocamera, hidden: true });
+    const msg = el('p', { class: 'msg', role: 'status' });
+    let flusso = null;
+    const ferma = () => { if (flusso) flusso.getTracks().forEach(t => t.stop()); flusso = null; };
+    const avvia = async id => {
+      ferma();
+      try {
+        flusso = await navigator.mediaDevices.getUserMedia({ audio: false,
+          video: id ? { deviceId: { exact: id }, width: { ideal: 1920 } } : { facingMode: 'environment', width: { ideal: 1920 } } });
+        video.srcObject = flusso;
+        const dev = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput');
+        const att = flusso.getVideoTracks()[0].getSettings().deviceId;
+        scelta.replaceChildren(...dev.map((d, i) => el('option', { value: d.deviceId, selected: d.deviceId === att },
+          d.label || `${T.fotocamera} ${i + 1}`)));
+        scelta.hidden = dev.length < 2;
+        msg.textContent = '';
+      } catch (e) { msg.textContent = T.camera_negata; msg.className = 'msg err'; }
+    };
+    scelta.addEventListener('change', () => avvia(scelta.value));
+    const fine = el('button', { class: 'btn primary', type: 'button', disabled: true,
+      onclick: () => { chiudiPannello(); fatto(scatti); } }, T.usa_foto(0));
+    const scatta = async () => {
+      if (!flusso || !video.videoWidth) return;
+      const c = document.createElement('canvas');
+      c.width = video.videoWidth; c.height = video.videoHeight;
+      c.getContext('2d').drawImage(video, 0, 0);
+      const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.9));
+      if (!blob) return;
+      scatti.push(new File([blob], `foto-${scatti.length + 1}.jpg`, { type: 'image/jpeg' }));
+      miniature.append(el('img', { src: URL.createObjectURL(blob), alt: '' }));
+      fine.textContent = T.usa_foto(scatti.length);
+      fine.disabled = false;
+    };
+    const pannello = el('div', { class: 'pannello', role: 'dialog', 'aria-modal': 'true', 'aria-label': T.scatta },
+      el('div', { class: 'pannello-testa' }, el('h2', {}, T.scatta),
+        el('button', { class: 'btn piccolo', type: 'button', onclick: chiudiPannello }, T.chiudi)),
+      el('div', { class: 'card' }, el('p', { class: 'spiega', style: 'margin:0 0 10px' }, T.camera_spiega), video,
+        el('div', { class: 'azioni-modulo' },
+          el('button', { class: 'btn primary', type: 'button', onclick: scatta }, T.scatta_ora), scelta, fine),
+        msg, miniature));
+    apriVelo(pannello, ferma);
+    avvia();
+  }
+
+  // ------------------------------------------------------ le mie note
+  function tabellaNote(note, ufficio) {
+    const righe = note.map(n => el('tr', { class: 'cliccabile', onclick: () => apriNota(n.id) },
+      el('td', {}, el('strong', {}, n.titolo), el('span', { class: 'sotto' },
+        [T.nota_n(n.numero), ufficio ? n.persona : null, nomeSocieta(n.societa)].filter(Boolean).join(' · '))),
+      el('td', {}, T.n_spese(Number(n.n_spese)),
+        Number(n.da_confermare) ? el('span', { class: 'sotto attenzione' }, T.da_confermare_n(Number(n.da_confermare))) : null),
+      el('td', { class: 'num' }, soldi(n.totale, n.valuta)),
+      el('td', { class: 'num' }, soldi(n.rimborsabile, n.valuta)),
+      el('td', {}, statoNota(n.stato),
+        ufficio && Number(n.avvisi) ? el('span', { class: 'sotto attenzione' }, T.avvisi_n(Number(n.avvisi))) : null,
+        n.inviata_il ? el('span', { class: 'sotto' }, T.inviata_il_d(data(n.inviata_il))) : null),
+      el('td', { class: 'azioni' }, el('button', { class: 'btn piccolo', type: 'button',
+        onclick: e => { e.stopPropagation(); apriNota(n.id); } }, T.apri))));
+    return tabella([T.nota_col, T.spese_col, { t: T.totale, c: 'num' }, { t: T.rimborsabile, c: 'num' }, T.stato, ''],
+      righe, T.nessuna_nota);
+  }
+
+  async function vistaSpese(main) {
+    const [note, ammesse, veicoli] = await Promise.all([rpc('note_elenco', { solo: 'mie' }), rpc('note_societa'), rpc('veicoli_elenco')]);
+    elencoNote = note;
+    if (!ammesse.length) { main.replaceChildren(el('p', { class: 'vuoto' }, T.motivo_non_autorizzato)); return; }
+    if (!ammesse.includes(socSpese)) socSpese = ammesse.includes(profilo.persona.societa) ? profilo.persona.societa : ammesse[0];
+    const coda = el('div', { hidden: true });
+    const dopo = id => mostraSezione().then(() => apriNota(id));
+    const carica = f => caricaRicevute(f, socSpese, coda, dopo);
+    const scegli = el('input', { type: 'file', accept: 'application/pdf,image/*', multiple: true, hidden: true,
+      onchange: e => { const f = Array.from(e.target.files); e.target.value = ''; carica(f); } });
+    const nuovaSpesa = async tipo => {
+      try { const n = await bozzaPer(socSpese); apriNota(n.id, { nuova: tipo }); } catch (e) { errore(e); }
+    };
+    const zona = el('div', { class: 'zona-ricevute' },
+      el('h2', {}, T.aggiungi_ricevute),
+      el('p', { class: 'spiega', style: 'margin:0 auto 12px' }, T.trascina),
+      el('div', { class: 'azioni-modulo', style: 'justify-content:center;margin:0' },
+        el('button', { class: 'btn primary', type: 'button', onclick: () => scegli.click() }, T.scegli_file),
+        el('button', { class: 'btn primary', type: 'button', onclick: () => apriFotocamera(carica) }, T.scatta),
+        el('button', { class: 'btn', type: 'button', onclick: () => nuovaSpesa('chilometri') }, T.rimborso_km),
+        el('button', { class: 'btn', type: 'button', onclick: () => nuovaSpesa('manuale') }, T.senza_ricevuta)),
+      scegli);
+    zona.addEventListener('dragover', e => { e.preventDefault(); zona.classList.add('sopra'); });
+    zona.addEventListener('dragleave', () => zona.classList.remove('sopra'));
+    zona.addEventListener('drop', e => {
+      e.preventDefault(); zona.classList.remove('sopra');
+      carica(Array.from(e.dataTransfer.files || []));
+    });
+    const bozza = note.find(n => n.stato === 'bozza' && n.societa === socSpese);
+    main.replaceChildren(
+      el('div', { class: 'sezione-testa' },
+        el('div', {}, el('h1', {}, T.sez_spese), el('p', { class: 'spiega' }, T.spese_spiega)),
+        el('div', { class: 'strumenti' },
+          ammesse.length > 1 ? el('select', { class: 'filtro', 'aria-label': T.societa,
+            onchange: e => { socSpese = e.target.value; mostraSezione(); } },
+            ammesse.map(s => el('option', { value: s, selected: s === socSpese }, nomeSocieta(s)))) : null)),
+      el('div', { class: 'card' }, zona,
+        el('p', { class: 'spiega', style: 'text-align:center;margin:10px auto 0' },
+          bozza ? T.vanno_in(bozza.titolo) : T.nuova_bozza(nomeSocieta(socSpese))),
+        coda),
+      el('div', { class: 'card' }, el('h2', {}, T.mie_note), tabellaNote(note, false)),
+      el('div', { class: 'card' }, el('h2', {}, T.miei_veicoli), elencoVeicoli(veicoli)));
+  }
+
+  // ---------------------------------------------------------- veicoli
+  function moduloVeicolo(dopo) {
+    const rif = TARIFFA_PAESE[paeseSocieta(profilo.persona.societa)] || TARIFFA_PAESE.IT;
+    const f = {
+      descrizione: el('input', { type: 'text', maxlength: '80', required: true, placeholder: 'Tesla Model 3' }),
+      targa: el('input', { type: 'text', maxlength: '15', autocapitalize: 'characters' }),
+      tariffa: el('input', { type: 'number', step: '0.0001', min: '0.0001', max: '9.9999', required: true, value: rif[0] ?? '' }),
+      unita: el('select', {}, ['km', 'mi'].map(u => el('option', { value: u, selected: u === rif[2] }, u))),
+      valuta: el('select', {}, VALUTE.slice(0, 4).map(v => el('option', { value: v, selected: v === rif[1] }, v))),
+    };
+    const msg = el('p', { class: 'msg', role: 'status' });
+    return el('form', { onsubmit: async e => {
+      e.preventDefault();
+      try {
+        await rpc('veicolo_salva', { dati: { descrizione: f.descrizione.value, targa: f.targa.value, tariffa: f.tariffa.value,
+          unita: f.unita.value, valuta: f.valuta.value } });
+        avviso(T.veicolo_salvato);
+        dopo();
+      } catch (x) { msg.textContent = messaggioErrore(x); msg.className = 'msg err'; }
+    } },
+      el('h3', { style: 'margin-top:14px' }, T.aggiungi_veicolo),
+      el('div', { class: 'modulo', style: 'margin-top:8px' },
+        campo(T.veicolo_descr, f.descrizione), campo(T.targa, f.targa), campo(T.tariffa, f.tariffa),
+        campo(T.unita, f.unita), campo(T.valuta, f.valuta),
+        el('p', { class: 'spiega largo', style: 'margin:0' }, T.tariffa_aiuto)),
+      el('div', { class: 'azioni-modulo' }, el('button', { class: 'btn primary', type: 'submit' }, T.salva_btn), msg));
+  }
+  function elencoVeicoli(veicoli) {
+    const box = el('div', {});
+    const righe = veicoli.filter(v => v.attivo).map(v => el('tr', {},
+      el('td', {}, v.descrizione, v.targa ? el('span', { class: 'sotto' }, v.targa) : null),
+      el('td', { class: 'num' }, `${num4(v.tariffa)} ${v.valuta}/${v.unita}`),
+      el('td', { class: 'azioni' }, conConferma(T.disattiva, T.conferma_disattiva, async () => {
+        try {
+          await rpc('veicolo_salva', { dati: Object.assign({}, v, { attivo: false }) });
+          mostraSezione();
+        } catch (e) { errore(e); }
+      }))));
+    const aggiungi = el('button', { class: 'btn', type: 'button', onclick: () => { aggiungi.replaceWith(moduloVeicolo(() => mostraSezione())); } },
+      T.aggiungi_veicolo);
+    box.append(tabella([T.veicolo, { t: T.tariffa, c: 'num' }, ''], righe, T.nessun_veicolo), el('div', { class: 'azioni-modulo' }, aggiungi));
+    return box;
+  }
+
+  // -------------------------------------------------------- una nota
+  async function apriRicevuta(percorso) {
+    const w = window.open('', '_blank');
+    try {
+      const { data: blob, error } = await sb.storage.from(RICEVUTE).download(percorso);
+      if (error) throw error;
+      const url = URL.createObjectURL(blob);
+      if (w) w.location.href = url;
+      setTimeout(() => URL.revokeObjectURL(url), 120000);
+    } catch (e) { if (w) w.close(); errore(e); }
+  }
+  // miniatura della ricevuta (solo immagini; i PDF hanno un'etichetta)
+  function miniatura(s) {
+    if (!s.ricevuta) return el('div', { class: 'mini vuota' }, s.categoria === 'chilometri' ? 'km' : T.senza_ricevuta_txt);
+    const b = el('button', { class: 'mini', type: 'button', title: T.apri_ricevuta, 'aria-label': T.apri_ricevuta,
+      onclick: () => apriRicevuta(s.ricevuta) }, /\.pdf$/i.test(s.ricevuta) ? 'PDF' : '…');
+    if (!/\.pdf$/i.test(s.ricevuta)) {
+      sb.storage.from(RICEVUTE).download(s.ricevuta).then(({ data: blob }) => {
+        if (blob) b.replaceChildren(el('img', { src: URL.createObjectURL(blob), alt: '' }));
+      }).catch(() => {});
+    }
+    return b;
+  }
+  const chipAvviso = a => el('span', { class: 'chip ' + (a === 'da_confermare' ? 'info' : a === 'doppia' || a === 'contanti_italia' ? 'neg' : '') },
+    T['avv_' + a] || a);
+
+  async function apriNota(id, opz) {
+    opz = opz || {};
+    let n, veicoli = [];
+    try {
+      n = await rpc('nota_dettaglio', { nid: id });
+      if (n.modificabile) veicoli = await rpc('veicoli_elenco');
+    } catch (e) { errore(e); return; }
+    const aggiorna = async o => {
+      await contaDaDecidere();
+      await mostraSezione();
+      if (o !== false) await apriNota(id, o);
+    };
+    const tot = n.spese.reduce((a, s) => a + Number(s.importo_nota || 0), 0);
+    const rimb = n.spese.filter(s => s.rimborsabile).reduce((a, s) => a + Number(s.importo_nota || 0), 0);
+    const daConfermare = n.spese.filter(s => !s.confermata).length;
+    const corpo = el('div', {});
+    const pannello = el('div', { class: 'pannello largo', role: 'dialog', 'aria-modal': 'true', 'aria-label': n.titolo },
+      el('div', { class: 'pannello-testa' },
+        el('div', {}, el('h2', {}, n.titolo), el('span', { class: 'sotto' },
+          [T.nota_n(n.numero), n.mia ? null : n.persona, nomeSocieta(n.societa_id)].filter(Boolean).join(' · '))),
+        el('button', { class: 'btn piccolo', type: 'button', onclick: chiudiPannello }, T.chiudi)),
+      corpo);
+    apriVelo(pannello);
+
+    // --- riepilogo e azioni
+    const azioni = el('div', { class: 'azioni-modulo' });
+    const msg = el('p', { class: 'msg', role: 'status' });
+    const esegui = (fn, ok) => async () => {
+      try { await fn(); if (ok) avviso(ok); await aggiorna(); } catch (e) { msg.textContent = messaggioErrore(e); msg.className = 'msg err'; }
+    };
+    if (n.modificabile) {
+      azioni.append(
+        el('button', { class: 'btn', type: 'button', onclick: () => apriNota(id, { nuova: 'manuale' }) }, T.aggiungi_spesa),
+        el('button', { class: 'btn', type: 'button', onclick: () => apriNota(id, { nuova: 'chilometri' }) }, T.rimborso_km),
+        el('button', { class: 'btn primary', type: 'button', disabled: !n.spese.length || daConfermare > 0,
+          title: daConfermare ? T.invia_aiuto : null,
+          onclick: esegui(() => rpc('nota_invia', { nid: id }), T.nota_inviata_ok) }, T.invia_nota));
+      if (n.stato === 'bozza' && !n.inviata_il) {
+        azioni.append(conConferma(T.elimina_bozza, T.conferma_elimina, async () => {
+          try {
+            const ric = await rpc('nota_elimina', { nid: id });
+            if (ric.length) await sb.storage.from(RICEVUTE).remove(ric);
+            chiudiPannello();
+            avviso(T.salvato);
+            elencoNote = [];
+            await aggiorna(false);
+          } catch (e) { msg.textContent = messaggioErrore(e); msg.className = 'msg err'; }
+        }, 'neg'));
+      }
+    }
+    if (n.mia && n.stato === 'inviata') {
+      azioni.append(el('button', { class: 'btn', type: 'button', onclick: esegui(() => rpc('nota_ritira', { nid: id }), T.salvato) }, T.ritira_nota));
+    }
+    azioni.append(
+      el('button', { class: 'btn', type: 'button', disabled: !n.spese.length, onclick: () => csvNota(n) }, T.scarica_csv),
+      el('button', { class: 'btn', type: 'button', disabled: !n.spese.length, onclick: () => stampaNota(n) }, T.stampa));
+    const titolo = el('input', { type: 'text', value: n.titolo, maxlength: '120', disabled: !n.modificabile, 'aria-label': T.titolo_doc });
+    if (n.modificabile) titolo.addEventListener('change', () => rpc('nota_salva', { nid: id, titolo: titolo.value })
+      .then(() => avviso(T.salvato)).catch(errore));
+    corpo.append(el('div', { class: 'card' },
+      el('div', { class: 'riepilogo-nota' },
+        el('div', {}, statoNota(n.stato),
+          n.inviata_il ? el('span', { class: 'sotto' }, T.inviata_il_d(data(n.inviata_il))) : null),
+        el('div', { class: 'cifra' }, el('span', { class: 'sotto' }, T.totale), soldi(tot, n.valuta)),
+        el('div', { class: 'cifra' }, el('span', { class: 'sotto' }, T.rimborsabile), soldi(rimb, n.valuta)),
+        el('div', { class: 'cifra' }, el('span', { class: 'sotto' }, T.spese_col), String(n.spese.length))),
+      n.modificabile ? campo(T.titolo_doc, titolo) : null,
+      n.nota_decisione || n.decisa_il ? el('p', { class: 'letto', style: 'margin-top:12px' },
+        n.decisa_il ? el('strong', {}, T.decisione_di(n.decisa_da_nome || '', data(n.decisa_il))) : null,
+        n.nota_decisione ? ' — ' + n.nota_decisione : null) : null,
+      n.stato === 'rimborsata' ? el('p', { class: 'spiega' },
+        T.rimborsata_d(data(n.rimborsata_il), T['modo_' + n.rimborso_modo] || n.rimborso_modo, n.rimborso_nota || '')) : null,
+      n.stato === 'approvata' && n.rimborso_modo ? el('p', { class: 'spiega' }, T.rimborso_previsto(T['modo_' + n.rimborso_modo])) : null,
+      azioni, msg));
+
+    // --- chi approva
+    if (n.puoi_decidere) {
+      const motivo = el('textarea', { maxlength: '500', 'aria-label': T.motivo_nota });
+      const decidiNota = esito => esegui(() => rpc('nota_decidi', { nid: id, esito, motivo: motivo.value || null }),
+        T.nota_decisa(T['nota_' + esito]));
+      corpo.append(el('div', { class: 'card' }, el('h3', {}, T.decisione),
+        el('p', { class: 'spiega', style: 'margin:2px 0 8px' }, n.mia ? T.decidi_propria : T.decidi_spiega),
+        campo(T.motivo_nota, motivo),
+        el('div', { class: 'azioni-modulo' },
+          el('button', { class: 'btn pos', type: 'button', onclick: decidiNota('approvata') }, T.approva_nota),
+          el('button', { class: 'btn', type: 'button', onclick: decidiNota('da_correggere') }, T.correggi_nota),
+          el('button', { class: 'btn neg', type: 'button', onclick: decidiNota('respinta') }, T.respingi_nota))));
+    }
+    if (n.puoi_rimborsare) {
+      const quando = el('input', { type: 'date', value: oggi(), required: true });
+      const modo = el('select', {}, ['busta_paga', 'bonifico', 'altro'].map(m =>
+        el('option', { value: m, selected: m === n.rimborso_modo }, T['modo_' + m])));
+      const nota = el('input', { type: 'text', maxlength: '200' });
+      corpo.append(el('div', { class: 'card' }, el('h3', {}, T.rimborso),
+        el('div', { class: 'modulo', style: 'margin-top:8px' }, campo(T.rimborsata_il, quando), campo(T.modo, modo),
+          campo(T.nota_rimborso, nota, null, 'largo')),
+        el('div', { class: 'azioni-modulo' }, el('button', { class: 'btn primary', type: 'button',
+          onclick: esegui(() => rpc('nota_rimborsata', { nid: id, quando: quando.value, modo: modo.value, nota: nota.value || null }),
+            T.salvato) }, T.segna_rimborsata))));
+    }
+
+    // --- spese
+    const boxModulo = el('div', {});
+    const spese = el('div', { class: 'card' }, el('h3', {}, T.spese_col),
+      n.spese.length ? null : el('p', { class: 'vuoto' }, T.nessuna_spesa),
+      n.spese.map(s => {
+        const importi = [soldi(s.importo, s.valuta)];
+        if (s.valuta && s.valuta !== n.valuta && s.importo_nota != null) importi.push(soldi(s.importo_nota, n.valuta));
+        const riga = el('div', { class: 'spesa' + (s.da_correggere ? ' segnata' : '') },
+          miniatura(s),
+          el('div', {},
+            el('strong', {}, s.descrizione || s.esercente || T.da_completare),
+            el('span', { class: 'sotto' }, [data(s.data), nomeCategoria(s.categoria),
+              s.categoria === 'chilometri' ? `${num(s.km)} ${s.unita || 'km'} · ${s.partenza || ''} → ${s.arrivo || ''}` : s.esercente,
+              s.paese, s.pagato_con && s.categoria !== 'chilometri' ? T['pag_' + s.pagato_con] : null].filter(Boolean).join(' · ')),
+            (s.ospiti_interni || s.ospiti_esterni || s.cliente) ? el('span', { class: 'sotto' },
+              [s.ospiti_interni ? `${T.ospiti_interni}: ${s.ospiti_interni}` : null,
+               s.ospiti_esterni ? `${T.ospiti_esterni}: ${s.ospiti_esterni}` : null,
+               s.cliente ? `${T.cliente}: ${s.cliente}` : null].filter(Boolean).join(' · ')) : null,
+            el('div', {}, (s.avvisi || []).map(chipAvviso)),
+            s.commento ? el('p', { class: 'commento' }, (s.da_correggere ? T.da_correggere_txt + ': ' : '') + s.commento) : null),
+          el('div', { class: 'destra' },
+            el('div', { class: 'importo' }, importi[0]), importi[1] ? el('span', { class: 'sotto' }, '= ' + importi[1]) : null,
+            s.rimborsabile ? null : el('span', { class: 'sotto' }, T.non_rimborsabile),
+            el('div', { class: 'bottoni' },
+              n.modificabile ? el('button', { class: 'btn piccolo' + (s.confermata ? '' : ' primary'), type: 'button',
+                onclick: () => apriNota(id, { spesa: s.id }) }, s.confermata ? T.modifica : T.controlla) : null,
+              n.modificabile ? conConferma(T.togli_spesa, T.conferma_togli_spesa, async () => {
+                try {
+                  const ric = await rpc('spesa_togli', { sid: s.id });
+                  if (ric) await sb.storage.from(RICEVUTE).remove([ric]);
+                  await aggiorna();
+                } catch (e) { errore(e); }
+              }, 'neg') : null,
+              n.puoi_decidere ? el('button', { class: 'btn piccolo', type: 'button', onclick: () => {
+                if (s.da_correggere) { esegui(() => rpc('spesa_segnala', { sid: s.id, da_correggere: false, commento: null }))(); return; }
+                const c = el('input', { type: 'text', maxlength: '500', placeholder: T.commento_ph, 'aria-label': T.commento_ph });
+                const box = el('div', { class: 'azioni-modulo' }, el('label', { class: 'campo', style: 'flex:1' }, c),
+                  el('button', { class: 'btn piccolo', type: 'button',
+                    onclick: esegui(() => rpc('spesa_segnala', { sid: s.id, da_correggere: true, commento: c.value })) }, T.segnala));
+                riga.append(box); c.focus();
+              } }, s.da_correggere ? T.togli_segno : T.segnala) : null)));
+        return riga;
+      }));
+    corpo.append(boxModulo, spese);
+
+    // --- modulo di una spesa (nuova o da controllare)
+    const daAprire = opz.spesa ? n.spese.find(s => s.id === opz.spesa)
+      : opz.nuova ? { categoria: opz.nuova === 'chilometri' ? 'chilometri' : '', valuta: n.valuta } : null;
+    if (daAprire && n.modificabile) {
+      const prossima = n.spese.find(x => !x.confermata && x.id !== daAprire.id);
+      boxModulo.append(moduloSpesa(n, daAprire, veicoli, () => aggiorna(prossima ? { spesa: prossima.id } : undefined),
+        () => boxModulo.replaceChildren()));
+      boxModulo.scrollIntoView({ block: 'start' });
+    } else if (!daAprire && n.modificabile && daConfermare) {
+      // si parte dalla prima spesa da controllare
+      const prima = n.spese.find(s => !s.confermata);
+      boxModulo.append(el('div', { class: 'card evidenza' }, el('p', { style: 'margin:0 0 8px' }, T.da_controllare_spiega(daConfermare)),
+        el('button', { class: 'btn primary', type: 'button', onclick: () => apriNota(id, { spesa: prima.id }) }, T.controlla_prima)));
+    }
+  }
+
+  function moduloSpesa(n, s, veicoli, dopo, chiudi) {
+    const l = s.letta || null;
+    const f = {
+      data: el('input', { type: 'date', value: s.data || '', required: true, max: oggi() }),
+      categoria: el('select', { required: true }, el('option', { value: '' }, '–'),
+        CATEGORIE_SPESA.map(c => el('option', { value: c, selected: c === s.categoria }, nomeCategoria(c)))),
+      descrizione: el('input', { type: 'text', value: s.descrizione || '', maxlength: '300', required: true, placeholder: T.motivo_ph }),
+      esercente: el('input', { type: 'text', value: s.esercente || '', maxlength: '120' }),
+      paese: el('input', { type: 'text', value: s.paese || paeseSocieta(n.societa_id) || '', maxlength: '2', list: 'lista-paesi',
+        autocapitalize: 'characters', pattern: '[A-Za-z]{2}' }),
+      importo: el('input', { type: 'number', step: '0.01', value: s.importo ?? '' }),
+      valuta: el('input', { type: 'text', value: s.valuta || n.valuta, maxlength: '3', list: 'lista-valute',
+        autocapitalize: 'characters', pattern: '[A-Za-z]{3}' }),
+      cambio: el('input', { type: 'number', step: '0.000001', min: '0', value: s.cambio && Number(s.cambio) !== 1 ? s.cambio : '' }),
+      iva: el('input', { type: 'number', step: '0.01', value: s.iva ?? '' }),
+      pagato: el('select', {}, el('option', { value: '' }, '–'),
+        PAGAMENTI.map(p => el('option', { value: p, selected: p === s.pagato_con }, T['pag_' + p]))),
+      interni: el('input', { type: 'text', value: s.ospiti_interni || '', maxlength: '300' }),
+      esterni: el('input', { type: 'text', value: s.ospiti_esterni || '', maxlength: '300' }),
+      cliente: el('input', { type: 'text', value: s.cliente || '', maxlength: '120' }),
+      veicolo: el('select', {}, veicoli.filter(v => v.attivo || v.id === s.veicolo_id).map(v =>
+        el('option', { value: v.id, selected: v.id === s.veicolo_id }, `${v.descrizione}${v.targa ? ' · ' + v.targa : ''}`))),
+      partenza: el('input', { type: 'text', value: s.partenza || '', maxlength: '200' }),
+      arrivo: el('input', { type: 'text', value: s.arrivo || '', maxlength: '200' }),
+      km: el('input', { type: 'number', step: '0.1', min: '0.1', value: s.km ?? '' }),
+    };
+    let fonte = s.cambio_fonte || null;
+    const cCambio = campo('', f.cambio);
+    const cOspiti = [campo(T.ospiti_interni, f.interni), campo(T.ospiti_esterni, f.esterni)];
+    const normali = [campo(T.esercente, f.esercente), campo(T.paese, f.paese), campo(T.importo, f.importo),
+      campo(T.valuta, f.valuta), cCambio, campo(T.iva, f.iva), campo(T.pagato_con, f.pagato)];
+    const chilometri = [campo(T.veicolo, f.veicolo), campo(T.partenza, f.partenza), campo(T.arrivo, f.arrivo), campo(T.km, f.km)];
+    const risultato = el('p', { class: 'anteprima largo' });
+    const avvisi = el('div', { class: 'largo' });
+    const msg = el('p', { class: 'msg', role: 'status' });
+    const veicolo = () => veicoli.find(v => v.id === f.veicolo.value);
+    const aggiorna = () => {
+      const cat = f.categoria.value, km = cat === 'chilometri';
+      normali.forEach(c => { c.hidden = km; });
+      chilometri.forEach(c => { c.hidden = !km; });
+      cOspiti.forEach(c => { c.hidden = cat !== 'ristorante'; });
+      const val = (f.valuta.value || '').toUpperCase();
+      cCambio.hidden = km || !val || val === n.valuta;
+      cCambio.firstChild.textContent = T.cambio_etichetta(val, n.valuta);
+      risultato.textContent = '';
+      if (km) {
+        const v = veicolo();
+        if (v && f.km.value) risultato.textContent = T.km_per_tariffa(num(f.km.value), v.unita, num4(v.tariffa),
+          soldi(Math.round(Number(f.km.value) * Number(v.tariffa) * 100) / 100, v.valuta));
+      } else if (!cCambio.hidden && f.importo.value && f.cambio.value) {
+        risultato.textContent = T.in_nota(soldi(Math.round(Number(f.importo.value) * Number(f.cambio.value) * 100) / 100, n.valuta))
+          + (fonte ? ` (${T.cambio_di(fonte)})` : '');
+      }
+      // gli stessi controlli che vedrà chi approva, mentre si compila
+      const a = [];
+      if (km && !veicoli.length) a.push(['neg', T.serve_veicolo]);
+      if (!km && f.pagato.value === 'contanti' && paeseSocieta(n.societa_id) === 'IT'
+          && (f.paese.value || '').toUpperCase() === 'IT' && TRACCIABILI_IT.includes(cat)) a.push(['neg', T.contanti_italia_spiega]);
+      if (f.pagato.value === 'carta_aziendale') a.push(['info', T.carta_aziendale_spiega]);
+      if (!km && !s.ricevuta) a.push(['info', T.senza_ricevuta_spiega]);
+      if (l && l.leggibile && l.totale != null && !km && f.importo.value !== '' && Number(f.importo.value) !== l.totale) {
+        a.push(['', T.diversa_spiega(soldi(l.totale, l.valuta || n.valuta))]);
+      }
+      if (l && l.leggibile && l.data && f.data.value && f.data.value !== l.data) a.push(['', T.diversa_spiega(data(l.data))]);
+      avvisi.replaceChildren(...a.map(([c, t]) => el('p', { class: 'avviso-riga ' + c }, t)));
+    };
+    const chiediCambio = async () => {
+      const val = (f.valuta.value || '').toUpperCase();
+      if (!/^[A-Z]{3}$/.test(val) || val === n.valuta || f.categoria.value === 'chilometri') { aggiorna(); return; }
+      const c = await cambioBce(f.data.value, val, n.valuta);
+      if (c && c.cambio) { f.cambio.value = c.cambio; fonte = c.fonte; }
+      aggiorna();
+    };
+    Object.values(f).forEach(x => x.addEventListener('input', aggiorna));
+    f.categoria.addEventListener('change', aggiorna);
+    f.valuta.addEventListener('change', chiediCambio);
+    f.data.addEventListener('change', () => { if (!cCambio.hidden) chiediCambio(); });
+    f.cambio.addEventListener('input', () => { fonte = null; });
+    // la lettura automatica: quello che ha letto, e i dubbi
+    const letto = l ? el('div', { class: 'letto largo' },
+      el('strong', {}, l.leggibile ? T.letto : T.non_letto),
+      l.leggibile ? ' ' + [data(l.data), l.esercente, l.totale != null ? soldi(l.totale, l.valuta || n.valuta) : null]
+        .filter(Boolean).join(' · ') : null,
+      l.dubbi ? el('span', { class: 'sotto attenzione' }, `${T.dubbi}: ${l.dubbi}`) : null) : null;
+    const anteprima = el('div', { class: 'anteprima-box' });
+    if (s.ricevuta) {
+      if (/\.pdf$/i.test(s.ricevuta)) {
+        anteprima.append(el('button', { class: 'btn', type: 'button', onclick: () => apriRicevuta(s.ricevuta) }, T.apri_ricevuta));
+      } else {
+        sb.storage.from(RICEVUTE).download(s.ricevuta).then(({ data: blob }) => {
+          if (blob) anteprima.append(el('img', { class: 'anteprima-ricevuta', src: URL.createObjectURL(blob), alt: T.ricevuta,
+            onclick: () => apriRicevuta(s.ricevuta) }));
+        }).catch(() => {});
+      }
+    }
+    const invia = el('button', { class: 'btn primary', type: 'submit' }, T.conferma_spesa);
+    const form = el('form', { class: 'card evidenza', onsubmit: async e => {
+      e.preventDefault();
+      const km = f.categoria.value === 'chilometri';
+      const val = (f.valuta.value || '').toUpperCase();
+      const dati = { id: s.id || null, nota_id: n.id, confermata: true, data: f.data.value, categoria: f.categoria.value,
+        descrizione: f.descrizione.value, cliente: f.cliente.value };
+      if (km) Object.assign(dati, { veicolo_id: f.veicolo.value, km: f.km.value, partenza: f.partenza.value, arrivo: f.arrivo.value });
+      else Object.assign(dati, { esercente: f.esercente.value, paese: f.paese.value, importo: f.importo.value, valuta: val,
+        cambio: val !== n.valuta ? f.cambio.value : null, cambio_fonte: fonte, iva: f.iva.value, pagato_con: f.pagato.value,
+        ospiti_interni: f.categoria.value === 'ristorante' ? f.interni.value : null,
+        ospiti_esterni: f.categoria.value === 'ristorante' ? f.esterni.value : null });
+      if (!km && (!dati.importo || !dati.pagato_con)) { msg.textContent = T.err_spesa_incompleta; msg.className = 'msg err'; return; }
+      invia.disabled = true; msg.textContent = T.verifico; msg.className = 'msg';
+      try {
+        await rpc('spesa_salva', { dati });
+        avviso(T.spesa_salvata);
+        // dopo una spesa letta si passa alla prossima da controllare
+        await dopo();
+      } catch (x) { msg.textContent = messaggioErrore(x); msg.className = 'msg err'; invia.disabled = false; }
+    } },
+      el('h3', {}, s.id ? (s.confermata ? T.modifica_spesa : T.controlla_spesa) : (s.categoria === 'chilometri' ? T.rimborso_km : T.nuova_spesa)),
+      s.commento ? el('p', { class: 'commento' }, `${T.da_correggere_txt}: ${s.commento}`) : null,
+      el('div', { class: 'modulo-spesa' },
+        el('div', { class: 'modulo', style: 'margin-top:8px' },
+          letto, campo(T.data_spesa, f.data), campo(T.categoria, f.categoria),
+          campo(T.motivo, f.descrizione, null, 'largo'),
+          ...normali, ...chilometri, ...cOspiti, campo(T.cliente, f.cliente),
+          risultato, avvisi),
+        anteprima),
+      el('datalist', { id: 'lista-paesi' }, PAESI.map(p => el('option', { value: p }))),
+      el('datalist', { id: 'lista-valute' }, VALUTE.map(v => el('option', { value: v }))),
+      el('div', { class: 'azioni-modulo' }, invia,
+        el('button', { class: 'btn', type: 'button', onclick: chiudi }, T.annulla), msg));
+    aggiorna();
+    if (!cCambio.hidden && !f.cambio.value) chiediCambio();
+    return form;
+  }
+
+  // ------------------------------------------------- esportare e stampare
+  function righeCsvSpese(spese, conPersona) {
+    const n2 = v => (v == null || v === '' ? '' : (L === 'it' ? String(Number(v)).replace('.', ',') : String(Number(v))));
+    const intest = [...(conPersona ? [T.cognome, T.nome, T.codice_fiscale + ' / ' + T.numero_avs, T.nota_col, T.approvata_il, T.rimborso] : []),
+      T.data_spesa, T.categoria, T.motivo, T.esercente, T.paese, T.importo, T.valuta, T.cambio_col, T.importo_nota, T.valuta_nota,
+      T.rimborsabile, T.pagato_con, T.km, T.tariffa, T.partenza, T.arrivo, T.ospiti_interni, T.ospiti_esterni, T.cliente, T.avvisi];
+    const righe = [intest];
+    for (const s of spese) {
+      righe.push([...(conPersona ? [s.cognome, s.nome, s.codice_fiscale || s.numero_avs || '', `${s.numero} ${s.titolo}`,
+        s.approvata_il ? data(s.approvata_il) : '', T['modo_' + s.rimborso_modo] || ''] : []),
+        data(s.data), L === 'it' ? (s.categoria_it || s.categoria) : (s.categoria_en || s.categoria), s.descrizione, s.esercente, s.paese,
+        n2(s.importo), s.valuta, n2(s.cambio), n2(s.importo_nota), s.valuta_nota, s.rimborsabile ? T.si : T.no,
+        s.pagato_con && s.km == null ? T['pag_' + s.pagato_con] : '', n2(s.km), n2(s.tariffa), s.partenza, s.arrivo, s.ospiti_interni,
+        s.ospiti_esterni, s.cliente, (s.avvisi || []).map(a => T['avv_' + a] || a).join(', ')]);
+    }
+    return righe;
+  }
+  function csvNota(n) {
+    const spese = n.spese.map(s => Object.assign({}, s, { valuta_nota: n.valuta }));
+    scaricaCsv(`nota-spese-${n.numero}.csv`, righeCsvSpese(spese, false));
+  }
+  // una pagina da stampare o salvare in PDF: riepilogo, spese e ricevute
+  async function stampaNota(n) {
+    const w = window.open('', '_blank');
+    if (!w) return;
+    const esc = t => String(t == null ? '' : t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+    const tot = n.spese.reduce((a, s) => a + Number(s.importo_nota || 0), 0);
+    const rimb = n.spese.filter(s => s.rimborsabile).reduce((a, s) => a + Number(s.importo_nota || 0), 0);
+    const righe = n.spese.map(s => `<tr><td>${esc(data(s.data))}</td><td>${esc(nomeCategoria(s.categoria))}</td>
+      <td>${esc(s.descrizione)}<br><small>${esc(s.categoria === 'chilometri' ? `${num(s.km)} ${s.unita || 'km'} · ${s.partenza} → ${s.arrivo}` : s.esercente || '')}</small></td>
+      <td>${esc(s.pagato_con && s.categoria !== 'chilometri' ? T['pag_' + s.pagato_con] : '')}</td>
+      <td style="text-align:right">${esc(soldi(s.importo, s.valuta))}${s.valuta !== n.valuta ? `<br><small>${esc(soldi(s.importo_nota, n.valuta))}</small>` : ''}</td></tr>`).join('');
+    w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${esc(T.nota_n(n.numero))}</title>
+      <style>body{font:12px/1.4 -apple-system,Segoe UI,Arial,sans-serif;color:#111;margin:24px}h1{font-size:18px;margin:0}
+      table{border-collapse:collapse;width:100%;margin:14px 0}td,th{border-bottom:1px solid #ddd;padding:5px 6px;text-align:left;vertical-align:top}
+      small{color:#666}.ric{page-break-inside:avoid;margin:18px 0}.ric img{max-width:100%;max-height:900px;border:1px solid #ddd}</style></head><body>
+      <h1>${esc(T.nota_n(n.numero))} · ${esc(n.titolo)}</h1>
+      <p>${esc(n.persona)} · ${esc(nomeSocieta(n.societa_id))} · ${esc(T['nota_' + n.stato])}${n.decisa_il ? ' · ' + esc(T.decisione_di(n.decisa_da_nome || '', data(n.decisa_il))) : ''}</p>
+      <p><strong>${esc(T.totale)}: ${esc(soldi(tot, n.valuta))}</strong> · ${esc(T.rimborsabile)}: ${esc(soldi(rimb, n.valuta))}</p>
+      <table><thead><tr><th>${esc(T.data_spesa)}</th><th>${esc(T.categoria)}</th><th>${esc(T.motivo)}</th><th>${esc(T.pagato_con)}</th><th style="text-align:right">${esc(T.importo)}</th></tr></thead>
+      <tbody>${righe}</tbody></table><div id="ricevute"></div></body></html>`);
+    w.document.close();
+    const box = w.document.getElementById('ricevute');
+    for (const s of n.spese.filter(x => x.ricevuta)) {
+      const d = w.document.createElement('div');
+      d.className = 'ric';
+      d.textContent = `${data(s.data)} · ${s.descrizione || ''}`;
+      if (/\.pdf$/i.test(s.ricevuta)) { d.append(` — ${T.pdf_allegato}`); box.append(d); continue; }
+      try {
+        const { data: blob } = await sb.storage.from(RICEVUTE).download(s.ricevuta);
+        if (blob) { const img = w.document.createElement('img'); img.src = URL.createObjectURL(blob); d.append(w.document.createElement('br'), img); }
+      } catch (e) { /* la ricevuta resta nell'app */ }
+      box.append(d);
+    }
+    setTimeout(() => w.print(), 400);
+  }
+
+  // ---------------------------------------------- note di tutti (ufficio)
+  let filtroNote = 'da_approvare', socNote = '', meseNote = null, socExport = null;
+  async function vistaNoteUfficio(main) {
+    const soloConsulente = !gestore();
+    let note = await rpc('note_elenco', { solo: soloConsulente ? 'busta_paga' : filtroNote === 'da_approvare' ? 'da_approvare' : null });
+    // le bozze degli altri non si guardano: sono ancora in lavorazione
+    note = note.filter(n => n.stato !== 'bozza' || n.mia);
+    if (!soloConsulente && filtroNote === 'da_rimborsare') note = note.filter(n => n.stato === 'approvata');
+    if (socNote) note = note.filter(n => n.societa === socNote);
+    const ammesse = societaPer('ufficio_personale', 'consulente');
+    if (!meseNote) meseNote = meseCorrente();
+    if (!ammesse.some(s => s.id === socExport)) socExport = (ammesse.find(s => s.id === 'IT') || ammesse[0] || {}).id;
+    const esporta = async () => {
+      try {
+        const d = new Date(meseNote + 'T00:00:00'); d.setMonth(d.getMonth() + 1); d.setDate(0);
+        const fine = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        const righe = await rpc('spese_export', { soc: socExport, dal: meseNote, al: fine });
+        if (!righe.length) { avviso(T.niente_da_esportare); return; }
+        scaricaCsv(`note-spese-${socExport}-${meseNote.slice(0, 7)}.csv`, righeCsvSpese(righe, true));
+      } catch (e) { errore(e); }
+    };
+    main.replaceChildren(
+      el('div', { class: 'sezione-testa' },
+        el('div', {}, el('h1', {}, T.sez_note), el('p', { class: 'spiega' }, soloConsulente ? T.note_spiega_consulente : T.note_spiega_ufficio)),
+        el('div', { class: 'strumenti' },
+          soloConsulente ? null : el('select', { class: 'filtro', 'aria-label': T.stato,
+            onchange: e => { filtroNote = e.target.value; mostraSezione(); } },
+            ['da_approvare', 'da_rimborsare', 'tutte'].map(v => el('option', { value: v, selected: v === filtroNote }, T['note_' + v]))),
+          selectFiltro(T.societa, T.tutte_aziende, socNote, societa.filter(s => s.attiva).map(s => [s.id, s.nome]),
+            v => { socNote = v; mostraSezione(); }))),
+      el('div', { class: 'card' }, tabellaNote(note, true)),
+      ammesse.length ? el('div', { class: 'card' }, el('h3', {}, T.esporta_spese),
+        el('p', { class: 'spiega', style: 'margin:2px 0 10px' }, T.esporta_spiega),
+        el('div', { class: 'filtri' },
+          ammesse.length > 1 ? el('select', { class: 'filtro', 'aria-label': T.societa, onchange: e => { socExport = e.target.value; } },
+            ammesse.map(s => el('option', { value: s.id, selected: s.id === socExport }, s.nome))) : null,
+          selectMese(meseNote, e => { meseNote = e.target.value; }),
+          el('button', { class: 'btn', type: 'button', onclick: esporta }, T.esporta))) : null);
   }
 
   // ============================================================ avvio
