@@ -1,4 +1,4 @@
-// Persone (EB_HR) — l'applicazione dopo l'accesso.
+// Eventboost HR (EB_HR) — l'applicazione dopo l'accesso.
 // Parla col database solo con le funzioni dello schema «hr» (rpc) e con il
 // bucket dei documenti. Chi vede cosa lo decide il database: le sezioni qui
 // sotto sono solo presentazione, scelte in base ai ruoli che il database

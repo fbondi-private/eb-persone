@@ -4,7 +4,7 @@
 window.TESTI = {
   it: {
     // accesso
-    titolo: 'Persone', sub: 'Gestione del personale · accesso riservato',
+    titolo: 'HR', sub: 'Gestione del personale · accesso riservato',
     email: 'Email', password: 'Password', entra: 'Accedi',
     nuova_h: 'Scegli la tua password', nuova: 'Nuova password (almeno 10 caratteri)',
     ripeti: 'Ripeti la password', salva: 'Salva e continua',
@@ -138,7 +138,7 @@ window.TESTI = {
   },
 
   en: {
-    titolo: 'People', sub: 'HR management · restricted access',
+    titolo: 'HR', sub: 'HR management · restricted access',
     email: 'Email', password: 'Password', entra: 'Sign in',
     nuova_h: 'Choose your password', nuova: 'New password (at least 10 characters)',
     ripeti: 'Repeat the password', salva: 'Save and continue',

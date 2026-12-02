@@ -1,4 +1,4 @@
-# Persone · Eventboost
+# HR · Eventboost
 
 Pagina di accesso alla gestione del personale del gruppo Eventboost. Questo
 repository contiene solo la pagina (stile, testi e codice dell'interfaccia):

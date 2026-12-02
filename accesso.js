@@ -1,4 +1,4 @@
-// Persone (EB_HR) — accesso.
+// Eventboost HR (EB_HR) — accesso.
 // Stesso schema del cockpit Eventboost, con cui condivide gli account: email e
 // password, controllo anti-robot, codice dell'app di autenticazione ogni 10
 // giorni. La pagina non contiene dati: dopo l'accesso chiede al database
