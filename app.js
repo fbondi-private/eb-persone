@@ -428,9 +428,11 @@
     return el('span', { class: 'stato ' + classe },
       (giorni < 0 ? T.td_scaduto : T.td_fino)(data(p.scadenza_contratto)));
   }
+  let filtroPersoneSoc = '';
   async function vistaPersone(main) {
     elencoPersone = await rpc('persone_elenco');
-    const righe = elencoPersone.map(p => el('tr', { class: 'cliccabile', tabindex: '0',
+    const lista = elencoPersone.filter(p => !filtroPersoneSoc || p.societa === filtroPersoneSoc);
+    const righe = lista.map(p => el('tr', { class: 'cliccabile', tabindex: '0',
       onclick: () => apriScheda(p), onkeydown: e => { if (e.key === 'Enter') apriScheda(p); } },
       el('td', {}, el('strong', {}, `${p.cognome} ${p.nome}`),
         p.qualifica ? el('span', { class: 'sotto' }, p.qualifica)
@@ -442,8 +444,10 @@
       el('td', {}, p.attivo ? contratto(p) : el('span', { class: 'stato annullata' }, T.non_attivo))));
     main.replaceChildren(
       el('div', { class: 'sezione-testa' }, el('h1', {}, T.sez_persone),
-        el('div', { class: 'strumenti' }, gestore()
-          ? el('button', { class: 'btn primary', type: 'button', onclick: () => apriScheda(null) }, T.nuova_persona) : null)),
+        el('div', { class: 'strumenti' },
+          selectFiltro(T.societa, T.tutte_aziende, filtroPersoneSoc, societa.filter(s => s.attiva).map(s => [s.id, s.nome]),
+            v => { filtroPersoneSoc = v; mostraSezione(); }),
+          gestore() ? el('button', { class: 'btn primary', type: 'button', onclick: () => apriScheda(null) }, T.nuova_persona) : null)),
       el('div', { class: 'card' }, tabella([T.persona, T.societa, T.email, T.accesso, T.contratto], righe)));
   }
 
@@ -714,19 +718,36 @@
       el('div', { class: 'azioni-modulo' }, invia, msg));
   }
 
-  let filtroArchivio = '';
+  // filtri della pagina Documenti: azienda, persona, anno e mese (restano finché la pagina è aperta)
+  const filtriArchivio = { societa: '', persona: '', anno: '', mese: '' };
+  const nomeMese = i => new Date(2026, i, 1).toLocaleDateString(loc(), { month: 'long' });
+  function selectFiltro(etichetta, tutti, valore, opzioni, cambia) {
+    return el('select', { class: 'filtro', 'aria-label': etichetta, onchange: e => cambia(e.target.value) },
+      el('option', { value: '' }, tutti),
+      opzioni.map(([v, t]) => el('option', { value: v, selected: v === valore }, t)));
+  }
   async function vistaArchivio(main) {
-    const [docs, persone] = await Promise.all([rpc('documenti_elenco', { pid: filtroArchivio || null }), rpc('persone_elenco')]);
+    const [docs, persone] = await Promise.all([rpc('documenti_elenco', { pid: null }), rpc('persone_elenco')]);
     elencoPersone = persone;
     const conDocumenti = persone.filter(p => p.dipendente);
+    const f = filtriArchivio;
+    const imposta = (k, v) => { f[k] = v; if (k === 'societa') f.persona = ''; mostraSezione(); };
+    const personeSoc = conDocumenti.filter(p => !f.societa || p.societa === f.societa);
+    const anni = [...new Set(docs.map(d => (d.mese || '').slice(0, 4)).filter(Boolean))].sort().reverse();
+    // i documenti senza mese (documenti d'identità, contratti vecchi) spariscono solo se si filtra per anno o mese
+    const visibili = docs.filter(d => (!f.societa || d.societa === f.societa) && (!f.persona || d.persona_id === f.persona)
+      && (!f.anno || (d.mese || '').startsWith(f.anno)) && (!f.mese || (d.mese || '').slice(5, 7) === f.mese));
     main.replaceChildren(
       el('div', { class: 'sezione-testa' }, el('h1', {}, T.sez_archivio),
-        el('div', { class: 'strumenti' }, el('select', { class: 'filtro', 'aria-label': T.persona,
-          onchange: e => { filtroArchivio = e.target.value; mostraSezione(); } },
-          el('option', { value: '' }, T.tutte),
-          conDocumenti.map(p => el('option', { value: p.id, selected: p.id === filtroArchivio }, `${p.cognome} ${p.nome}`))))),
+        el('div', { class: 'strumenti' },
+          selectFiltro(T.societa, T.tutte_aziende, f.societa, societa.filter(s => s.attiva).map(s => [s.id, s.nome]), v => imposta('societa', v)),
+          selectFiltro(T.persona, T.tutte_persone, f.persona, personeSoc.map(p => [p.id, `${p.cognome} ${p.nome}`]), v => imposta('persona', v)),
+          selectFiltro(T.anno, T.tutti_anni, f.anno, anni.map(a => [a, a]), v => imposta('anno', v)),
+          selectFiltro(T.mese, T.tutti_mesi, f.mese, Array.from({ length: 12 }, (_, i) => [String(i + 1).padStart(2, '0'), nomeMese(i)]),
+            v => imposta('mese', v)))),
       el('div', { class: 'card' }, moduloCarica(conDocumenti, () => mostraSezione()) || el('p', { class: 'spiega' }, T.solo_lettura)),
-      el('div', { class: 'card' }, elencoDocumenti(docs, true, () => mostraSezione())));
+      el('div', { class: 'card' }, el('p', { class: 'spiega', style: 'margin-top:0' }, T.n_documenti(visibili.length, docs.length)),
+        elencoDocumenti(visibili, true, () => mostraSezione())));
   }
 
   // ========================================================== presenze
