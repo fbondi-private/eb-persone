@@ -77,6 +77,8 @@
     if (/persone_codice_fiscale_check/.test(m)) return T.err_cf_non_valido;
     if (/persone_numero_avs_check/.test(m)) return T.err_avs_non_valido;
     if (/persone_scadenza_contratto_check/.test(m)) return T.err_scadenza_prima;
+    if (/persone_collaboratore_check/.test(m)) return T.err_collaboratore_societa;
+    if (/partita_iva_check/.test(m)) return T.err_partita_iva;
     if (/row-level security|permission denied/.test(m)) return T.err_non_autorizzato;
     return T.err_generico;
   }
@@ -130,6 +132,8 @@
   const ha = (r, soc) => profilo.ruoli.some(x => x.ruolo === r &&
     (soc == null || x.societa == null || x.societa === soc));
   const dipendente = () => !!(profilo.persona && profilo.persona.dipendente);
+  // collaboratore esterno: lavoro autonomo, nessun vincolo di subordinazione (migrazioni 09-10)
+  const collaboratore = () => !!(profilo.persona && profilo.persona.collaboratore);
   const gestore = () => ha('ufficio_personale');
   const consulente = () => ha('consulente');
   const societaPer = (...ruoli) => societa.filter(s => s.attiva && profilo.ruoli.some(x =>
@@ -139,9 +143,11 @@
   // ------------------------------------------------------------- sezioni
   const SEZIONI = [
     { id: 'assenze', t: 'sez_assenze', se: dipendente, vista: vistaAssenze },
-    { id: 'documenti', t: 'sez_documenti', se: dipendente, vista: vistaDocumenti },
+    { id: 'disponibilita', t: 'sez_disponibilita', se: collaboratore, vista: vistaDisponibilita },
+    { id: 'documenti', t: 'sez_documenti', se: () => dipendente() || collaboratore(), vista: vistaDocumenti },
     { id: 'ore', t: 'sez_ore', se: dipendente, vista: vistaOre },
     { id: 'richieste', t: 'sez_richieste', se: () => gestore() || consulente(), vista: vistaRichieste },
+    { id: 'indisponibilita', t: 'sez_indisponibilita', se: gestore, vista: vistaIndisponibilita },
     { id: 'persone', t: 'sez_persone', se: () => gestore() || consulente(), vista: vistaPersone },
     { id: 'archivio', t: 'sez_archivio', se: () => gestore() || consulente(), vista: vistaArchivio },
     { id: 'presenze', t: 'sez_presenze', se: () => gestore() || consulente(), vista: vistaPresenze },
@@ -418,6 +424,66 @@
     } catch (e) { errore(e); }
   }
 
+  // ============================================== collaboratori esterni
+  // Lavoro autonomo: nessuna richiesta né approvazione. Il collaboratore comunica
+  // soltanto i periodi in cui non è disponibile (hr.indisponibilita).
+  function righeIndisponibilita(lista, conPersona, dopo) {
+    const oggiS = oggi();
+    return lista.map(i => el('tr', {},
+      conPersona ? el('td', {}, el('strong', {}, i.persona), el('span', { class: 'sotto' }, nomeSocieta(i.societa))) : null,
+      el('td', {}, i.dal === i.al ? data(i.dal) : `${data(i.dal)} – ${data(i.al)}`),
+      el('td', {}, i.nota || ''),
+      el('td', {}, data(i.comunicata_il)),
+      el('td', {}, i.ritirata_il ? el('span', { class: 'stato annullata' }, T.ritirata)
+        : i.al < oggiS ? el('span', { class: 'stato annullata' }, T.passata)
+        : el('span', { class: 'stato info' }, T.comunicata)),
+      el('td', { class: 'azioni' }, !i.ritirata_il && i.al >= oggiS
+        ? conConferma(T.ritira, T.conferma_ritira, async () => {
+            try { await rpc('ritira_indisponibilita', { iid: i.id }); avviso(T.salvato); dopo(); } catch (e) { errore(e); }
+          }, 'neg') : null)));
+  }
+  const intestIndisponibilita = conPersona =>
+    [conPersona ? T.persona : null, T.periodo, T.nota_col, T.comunicata_il, T.stato_col, ''].filter(x => x !== null);
+
+  // il collaboratore: comunica quando non è disponibile
+  async function vistaDisponibilita(main) {
+    const lista = await rpc('indisponibilita_elenco', { pid: profilo.persona.id });
+    const dal = el('input', { type: 'date', required: true, min: oggi() });
+    const al = el('input', { type: 'date', required: true, min: oggi() });
+    dal.addEventListener('change', () => { al.min = dal.value; if (!al.value || al.value < dal.value) al.value = dal.value; });
+    const nota = el('input', { type: 'text', maxlength: '300' });
+    const msg = el('p', { class: 'msg', role: 'status' });
+    const invia = el('button', { class: 'btn primary', type: 'submit' }, T.comunica);
+    main.replaceChildren(
+      el('div', { class: 'sezione-testa' }, el('h1', {}, T.sez_disponibilita)),
+      el('div', { class: 'card' }, el('p', { class: 'nota-autonomo' }, T.autonomo_spiega_io)),
+      el('form', { class: 'card', onsubmit: async e => {
+        e.preventDefault();
+        invia.disabled = true; msg.textContent = T.verifico; msg.className = 'msg';
+        try {
+          await rpc('comunica_indisponibilita', { dal: dal.value, al: al.value, nota: nota.value || null });
+          avviso(T.comunicata_ok);
+          mostraSezione();
+        } catch (x) { msg.textContent = messaggioErrore(x); msg.className = 'msg err'; } finally { invia.disabled = false; }
+      } },
+        el('h3', {}, T.comunica_titolo),
+        el('div', { class: 'modulo', style: 'margin-top:8px' },
+          campo(T.disp_dal, dal), campo(T.disp_al, al), campo(T.nota_facoltativa, nota, null, 'largo')),
+        el('div', { class: 'azioni-modulo' }, invia, msg)),
+      el('div', { class: 'card' }, el('h3', {}, T.mie_comunicazioni),
+        tabella(intestIndisponibilita(false), righeIndisponibilita(lista, false, () => mostraSezione()), T.nessuna_comunicazione)));
+  }
+
+  // l'ufficio personale: legge le comunicazioni, non c'è niente da approvare
+  async function vistaIndisponibilita(main) {
+    const lista = await rpc('indisponibilita_elenco', { pid: null });
+    main.replaceChildren(
+      el('div', { class: 'sezione-testa' },
+        el('div', {}, el('h1', {}, T.sez_indisponibilita), el('p', { class: 'spiega' }, T.indisponibilita_spiega))),
+      el('div', { class: 'card' }, tabella(intestIndisponibilita(true),
+        righeIndisponibilita(lista, true, () => mostraSezione()), T.nessuna_comunicazione)));
+  }
+
   // ============================================================ persone
   let elencoPersone = [];
   // tempo determinato: in evidenza negli ultimi 60 giorni, in rosso se già scaduto
@@ -432,23 +498,34 @@
   async function vistaPersone(main) {
     elencoPersone = await rpc('persone_elenco');
     const lista = elencoPersone.filter(p => !filtroPersoneSoc || p.societa === filtroPersoneSoc);
-    const righe = lista.map(p => el('tr', { class: 'cliccabile', tabindex: '0',
+    const riga = p => el('tr', { class: 'cliccabile', tabindex: '0',
       onclick: () => apriScheda(p), onkeydown: e => { if (e.key === 'Enter') apriScheda(p); } },
       el('td', {}, el('strong', {}, `${p.cognome} ${p.nome}`),
-        p.qualifica ? el('span', { class: 'sotto' }, p.qualifica)
+        p.collaboratore ? el('span', { class: 'sotto' },
+            [p.qualifica, p.partita_iva ? `${T.partita_iva} ${p.partita_iva}` : null].filter(Boolean).join(' · ') || T.lavoro_autonomo)
+        : p.qualifica ? el('span', { class: 'sotto' }, p.qualifica)
           : p.dipendente ? null : el('span', { class: 'sotto' }, p.ruoli.map(r => T['ruolo_' + r.ruolo]).join(', '))),
       el('td', {}, nomeSocieta(p.societa)),
       el('td', {}, p.email),
       el('td', {}, p.collegato ? el('span', { class: 'stato approvata' }, T.collegato)
                                : el('span', { class: 'stato info' }, T.da_invitare)),
-      el('td', {}, p.attivo ? contratto(p) : el('span', { class: 'stato annullata' }, T.non_attivo))));
+      el('td', {}, p.attivo ? contratto(p) : el('span', { class: 'stato annullata' }, T.non_attivo)));
+    // tre gruppi separati: i collaboratori esterni non si confondono con i dipendenti
+    const gruppi = [
+      { t: T.gruppo_dipendenti, persone: lista.filter(p => p.dipendente) },
+      { t: T.gruppo_collaboratori, spiega: T.collaboratori_spiega, persone: lista.filter(p => p.collaboratore) },
+      { t: T.gruppo_accessi, spiega: T.accessi_spiega, persone: lista.filter(p => !p.dipendente && !p.collaboratore) },
+    ].filter(g => g.persone.length);
     main.replaceChildren(
       el('div', { class: 'sezione-testa' }, el('h1', {}, T.sez_persone),
         el('div', { class: 'strumenti' },
           selectFiltro(T.societa, T.tutte_aziende, filtroPersoneSoc, societa.filter(s => s.attiva).map(s => [s.id, s.nome]),
             v => { filtroPersoneSoc = v; mostraSezione(); }),
           gestore() ? el('button', { class: 'btn primary', type: 'button', onclick: () => apriScheda(null) }, T.nuova_persona) : null)),
-      el('div', { class: 'card' }, tabella([T.persona, T.societa, T.email, T.accesso, T.contratto], righe)));
+      ...(gruppi.length ? gruppi.map(g => el('div', { class: 'card' },
+        el('h3', {}, g.t), g.spiega ? el('p', { class: 'spiega' }, g.spiega) : null,
+        tabella([T.persona, T.societa, T.email, T.accesso, g.persone[0].dipendente ? T.contratto : ''], g.persone.map(riga))))
+        : [el('div', { class: 'card' }, el('p', { class: 'vuoto' }, T.nessuno))]));
   }
 
   function chiudiPannello() {
@@ -483,7 +560,12 @@
       societa: el('select', { disabled: !modifica }, el('option', { value: '' }, '–'),
         (modifica ? societaPer('ufficio_personale') : societa)
           .map(s => el('option', { value: s.id, selected: s.id === p.societa }, s.nome))),
-      dipendente: el('input', { type: 'checkbox', checked: !!p.dipendente, disabled: !modifica }),
+      // dipendente / collaboratore esterno (lavoro autonomo) / solo accesso (consulente, direzione)
+      rapporto: el('select', { disabled: !modifica }, ['dipendente', 'collaboratore', 'accesso'].map(v =>
+        el('option', { value: v, selected: v === (p.collaboratore ? 'collaboratore' : p.dipendente ? 'dipendente' : 'accesso') },
+          T['rapporto_' + v]))),
+      partita_iva: el('input', { type: 'text', value: p.partita_iva || '', maxlength: '30',
+        autocapitalize: 'characters', disabled: !modifica }),
       codice_fiscale: el('input', { type: 'text', value: p.codice_fiscale || '', maxlength: '16',
         autocapitalize: 'characters', disabled: !modifica }),
       numero_avs: el('input', { type: 'text', value: p.numero_avs || '', placeholder: '756.1234.5678.97', disabled: !modifica }),
@@ -501,16 +583,38 @@
         'aria-label': T.giorni_sett[i], disabled: !modifica }));
     const cCf = campo(T.codice_fiscale, f.codice_fiscale);
     const cAvs = campo(T.numero_avs, f.numero_avs);
-    const perSocieta = () => { cCf.hidden = f.societa.value !== 'IT' && !f.codice_fiscale.value;
-                               cAvs.hidden = f.societa.value !== 'CH' && !f.numero_avs.value; };
+    const perSocieta = () => { const acc = f.rapporto.value === 'accesso';
+                               cCf.hidden = acc || (f.societa.value !== 'IT' && !f.codice_fiscale.value);
+                               cAvs.hidden = acc || (f.societa.value !== 'CH' && !f.numero_avs.value); };
     f.societa.addEventListener('change', perSocieta);
-    perSocieta();
-    // la scadenza si vede (ed è obbligatoria) solo per il tempo determinato
+    // la scadenza si vede (ed è obbligatoria) solo per il tempo determinato di un dipendente
     const cScadenza = campo(T.scadenza_contratto, f.scadenza_contratto);
-    const perContratto = () => { const td = f.tipo_contratto.value === 'determinato';
+    const perContratto = () => { const td = f.rapporto.value === 'dipendente' && f.tipo_contratto.value === 'determinato';
                                  cScadenza.hidden = !td; f.scadenza_contratto.required = td; };
     f.tipo_contratto.addEventListener('change', perContratto);
-    perContratto();
+    // campi che dipendono dal rapporto: per il collaboratore esterno niente contratto da
+    // dipendente, orario o ferie, e la nota che non c'è vincolo di subordinazione
+    const cQualifica = campo(T.qualifica, f.qualifica);
+    const cPiva = campo(T.partita_iva, f.partita_iva);
+    const cAss = campo(T.assunzione, f.data_assunzione);
+    const cCess = campo(T.cessazione, f.data_cessazione);
+    const cContratto = campo(T.contratto, f.tipo_contratto);
+    const cDiritto = campo(T.diritto, f.diritto);
+    const cOrario = el('div', { class: 'campo largo' }, T.orario, el('div', { class: 'orario' },
+      ore.map((i, k) => el('label', {}, T.giorni_sett[k], i))));
+    const notaAutonomo = el('p', { class: 'nota-autonomo campo largo' }, T.autonomo_spiega);
+    const perRapporto = () => {
+      const r = f.rapporto.value, col = r === 'collaboratore', dip = r === 'dipendente';
+      cQualifica.firstChild.textContent = col ? T.attivita : T.qualifica;
+      cAss.firstChild.textContent = col ? T.inizio_collaborazione : T.assunzione;
+      cCess.firstChild.textContent = col ? T.fine_collaborazione : T.cessazione;
+      cPiva.hidden = !col; notaAutonomo.hidden = !col;
+      cContratto.hidden = cDiritto.hidden = cOrario.hidden = !dip;
+      cAss.hidden = cCess.hidden = r === 'accesso';
+      perSocieta(); perContratto();
+    };
+    f.rapporto.addEventListener('change', perRapporto);
+    perRapporto();
     const msg = el('p', { class: 'msg', role: 'status' });
     const formScheda = el('form', { class: 'card', onsubmit: async e => {
       e.preventDefault();
@@ -519,11 +623,14 @@
         const id = await rpc('salva_persona', { dati: {
           id: p.id || null, cognome: f.cognome.value, nome: f.nome.value, email: f.email.value,
           qualifica: f.qualifica.value,
-          societa: f.societa.value, dipendente: f.dipendente.checked,
+          societa: f.societa.value,
+          dipendente: f.rapporto.value === 'dipendente', collaboratore: f.rapporto.value === 'collaboratore',
+          partita_iva: f.rapporto.value === 'collaboratore' ? f.partita_iva.value : '',
           codice_fiscale: f.codice_fiscale.value, numero_avs: f.numero_avs.value,
           data_assunzione: f.data_assunzione.value, data_cessazione: f.data_cessazione.value,
-          tipo_contratto: f.tipo_contratto.value,
-          scadenza_contratto: f.tipo_contratto.value === 'determinato' ? f.scadenza_contratto.value : '',
+          tipo_contratto: f.rapporto.value === 'dipendente' ? f.tipo_contratto.value : '',
+          scadenza_contratto: f.rapporto.value === 'dipendente' && f.tipo_contratto.value === 'determinato'
+            ? f.scadenza_contratto.value : '',
           attivo: f.attivo.checked, diritto_ferie_annuo: f.diritto.value,
           ore_settimana: ore.map(i => Number(i.value || 0)) } });
         avviso(T.salvato);
@@ -536,15 +643,15 @@
       el('h3', {}, T.scheda),
       el('div', { class: 'modulo', style: 'margin-top:10px' },
         campo(T.cognome, f.cognome), campo(T.nome, f.nome), campo(T.email, f.email),
-        campo(T.qualifica, f.qualifica),
-        campo(T.societa, f.societa), el('label', { class: 'campo spunta' }, f.dipendente, T.dipendente),
-        cCf, cAvs, campo(T.assunzione, f.data_assunzione),
-        campo(T.contratto, f.tipo_contratto), cScadenza,
-        campo(T.cessazione, f.data_cessazione),
+        campo(T.rapporto, f.rapporto, null, 'largo'), notaAutonomo,
+        cQualifica,
+        campo(T.societa, f.societa), cPiva,
+        cCf, cAvs, cAss,
+        cContratto, cScadenza,
+        cCess,
         el('label', { class: 'campo spunta' }, f.attivo, T.attivo),
-        campo(T.diritto, f.diritto),
-        el('div', { class: 'campo largo' }, T.orario, el('div', { class: 'orario' },
-          ore.map((i, k) => el('label', {}, T.giorni_sett[k], i))))),
+        cDiritto,
+        cOrario),
       modifica ? el('p', { class: 'spiega' }, T.disattiva_aiuto) : null,
       modifica ? el('div', { class: 'azioni-modulo' }, el('button', { class: 'btn primary', type: 'submit' }, T.salva_btn), msg) : null);
     corpo.append(formScheda);
@@ -572,13 +679,25 @@
           } finally { ev.target.disabled = false; }
         } }, T.invita), esitoInvito) : null));
 
-    // --- saldi
-    const boxSaldi = el('div', { class: 'card' }, el('h3', {}, T.saldi), el('p', { class: 'carica' }, T.carico));
-    corpo.append(boxSaldi);
+    // --- saldi (solo dipendenti) oppure indisponibilità comunicate (collaboratori esterni)
+    if (p.dipendente) {
+      const boxSaldi = el('div', { class: 'card' }, el('h3', {}, T.saldi), el('p', { class: 'carica' }, T.carico));
+      corpo.append(boxSaldi);
+      disegnaSaldi(p, boxSaldi, modifica);
+    } else if (p.collaboratore) {
+      const boxInd = el('div', { class: 'card' }, el('h3', {}, T.indisponibilita_persona), el('p', { class: 'carica' }, T.carico));
+      corpo.append(boxInd);
+      const disegna = async () => {
+        let lista;
+        try { lista = await rpc('indisponibilita_elenco', { pid: p.id }); } catch (e) { boxInd.lastChild.textContent = T.carica_errore; return; }
+        boxInd.replaceChildren(el('h3', {}, T.indisponibilita_persona),
+          tabella(intestIndisponibilita(false), righeIndisponibilita(lista, false, disegna), T.nessuna_comunicazione));
+      };
+      disegna();
+    }
     // --- documenti
     const boxDoc = el('div', { class: 'card' }, el('h3', {}, T.documenti_persona), el('p', { class: 'carica' }, T.carico));
     corpo.append(boxDoc);
-    disegnaSaldi(p, boxSaldi, modifica);
     disegnaDocumentiPersona(p, boxDoc);
   }
 
@@ -660,9 +779,17 @@
   function moduloCarica(persone, dopo) {
     const scelte = persone.filter(x => x.gestisci || (consulente() && ha('consulente', x.societa) && x.dipendente));
     if (!scelte.length) return null;
-    const categorie = gestore() ? ['cedolino', 'cu', 'contratto', 'policy', 'altro'] : ['cedolino', 'cu'];
+    // collaboratore esterno: contratto, fatture, altro (mai cedolini, CU o regolamenti aziendali)
+    const categoriePer = x => x && x.collaboratore ? ['contratto', 'fattura', 'altro']
+      : gestore() ? ['cedolino', 'cu', 'contratto', 'policy', 'altro'] : ['cedolino', 'cu'];
     const selP = el('select', {}, scelte.map(x => el('option', { value: x.id }, `${x.cognome} ${x.nome}`)));
-    const cat = el('select', {}, categorie.map(c => el('option', { value: c }, T['cat_' + c])));
+    const cat = el('select', {});
+    const riempiCategorie = () => {
+      const prima = cat.value;
+      cat.replaceChildren(...categoriePer(scelte.find(x => x.id === selP.value)).map(c =>
+        el('option', { value: c, selected: c === prima }, T['cat_' + c])));
+    };
+    riempiCategorie();
     const mese = el('select', {}, el('option', { value: '' }, '–'),
       mesi().map(m => el('option', { value: m.v, selected: m.v === mesi(14, 2)[3].v }, m.t)));
     const titolo = el('input', { type: 'text', maxlength: '120', required: true });
@@ -679,6 +806,7 @@
     };
     cat.addEventListener('change', proponiTitolo);
     mese.addEventListener('change', proponiTitolo);
+    selP.addEventListener('change', () => { riempiCategorie(); proponiTitolo(); });
     proponiTitolo();
     const invia = el('button', { class: 'btn primary', type: 'submit' }, T.carica);
     return el('form', { onsubmit: async e => {
