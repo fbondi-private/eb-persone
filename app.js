@@ -82,6 +82,8 @@
     if (/persone_collaboratore_check/.test(m)) return T.err_collaboratore_societa;
     if (/partita_iva_check/.test(m)) return T.err_partita_iva;
     if (/spese_check/.test(m)) return T.err_spesa_incompleta;
+    if (/commesse_codice_check/.test(m)) return T.codice_aiuto;
+    if (/commesse_codice_key/.test(m)) return T.err_codice_usato;
     if (/veicoli_.*check/.test(m)) return T.err_veicolo;
     if (/row-level security|permission denied/.test(m)) return T.err_non_autorizzato;
     return T.err_generico;
@@ -154,6 +156,7 @@
     { id: 'spese', t: 'sez_spese', se: () => puoNoteSpese(), vista: vistaSpese },
     { id: 'richieste', t: 'sez_richieste', se: () => gestore() || consulente(), vista: vistaRichieste },
     { id: 'note', t: 'sez_note', se: () => gestore() || consulente(), vista: vistaNoteUfficio },
+    { id: 'commesse', t: 'sez_commesse', se: () => gestore() || ha('direzione'), vista: vistaCommesse },
     { id: 'indisponibilita', t: 'sez_indisponibilita', se: gestore, vista: vistaIndisponibilita },
     { id: 'persone', t: 'sez_persone', se: () => gestore() || consulente(), vista: vistaPersone },
     { id: 'archivio', t: 'sez_archivio', se: () => gestore() || consulente(), vista: vistaArchivio },
@@ -1089,7 +1092,7 @@
   }
 
   // carica una o più ricevute nella bozza della società e le fa leggere
-  async function caricaRicevute(files, soc, box, dopo) {
+  async function caricaRicevute(files, soc, box, dopo, commessa) {
     if (!files.length) return;
     const lista = el('ul', { class: 'coda' });
     box.replaceChildren(lista);
@@ -1112,7 +1115,7 @@
         const percorso = `${profilo.persona.id}/${oggi().replace(/-/g, '')}-${casuale()}.${p.est}`;
         const { error } = await sb.storage.from(RICEVUTE).upload(percorso, p.blob, { contentType: p.tipo, upsert: false });
         if (error) throw error;
-        const sid = await rpc('spesa_salva', { dati: { nota_id: nota.id, ricevuta: percorso, impronta: imp } });
+        const sid = await rpc('spesa_salva', { dati: { nota_id: nota.id, ricevuta: percorso, impronta: imp, commessa_id: commessa || null } });
         esito(T.leggo);
         try {
           const r = await funzione('leggi_ricevuta', { azione: 'leggi', percorso });
@@ -1219,11 +1222,14 @@
     }
     const coda = el('div', { hidden: true });
     const dopo = id => mostraSezione().then(() => apriNota(id));
-    const carica = f => caricaRicevute(f, socSpese, coda, dopo);
+    elencoCommesse = await rpc('commesse_elenco');
+    const commessaRicevute = selectCommessa('', T.nessuna_commessa);
+    commessaRicevute.setAttribute('aria-label', T.commessa_per_ricevute);
+    const carica = f => caricaRicevute(f, socSpese, coda, dopo, commessaRicevute.value);
     const scegli = el('input', { type: 'file', accept: 'application/pdf,image/*', multiple: true, hidden: true,
       onchange: e => { const f = Array.from(e.target.files); e.target.value = ''; carica(f); } });
     const nuovaSpesa = async tipo => {
-      try { const n = await bozzaPer(socSpese); apriNota(n.id, { nuova: tipo }); } catch (e) { errore(e); }
+      try { const n = await bozzaPer(socSpese); apriNota(n.id, { nuova: tipo, commessa: commessaRicevute.value || null }); } catch (e) { errore(e); }
     };
     const zona = el('div', { class: 'zona-ricevute' },
       el('h2', {}, T.aggiungi_ricevute),
@@ -1251,6 +1257,8 @@
       el('div', { class: 'card' }, zona,
         el('p', { class: 'spiega', style: 'text-align:center;margin:10px auto 0' },
           bozza ? T.vanno_in(bozza.titolo) : T.nuova_bozza(nomeSocieta(socSpese))),
+        elencoCommesse.some(c => c.attiva) ? el('div', { class: 'filtri', style: 'justify-content:center;margin:10px 0 0' },
+          el('span', { class: 'spiega', style: 'margin:0' }, T.commessa_per_ricevute), commessaRicevute) : null,
         coda),
       el('div', { class: 'card' }, el('h2', {}, T.mie_note), tabellaNote(note, false)),
       el('div', { class: 'card' }, el('h2', {}, T.miei_veicoli), elencoVeicoli(veicoli)));
@@ -1332,6 +1340,7 @@
     try {
       n = await rpc('nota_dettaglio', { nid: id });
       if (n.modificabile) [veicoli, ammesseNote] = await Promise.all([rpc('veicoli_elenco'), rpc('note_societa')]);
+      if (n.modificabile || gestore()) elencoCommesse = await rpc('commesse_elenco');
     } catch (e) { errore(e); return; }
     // sposta una spesa nella bozza di un'altra società, con il cambio verso la sua valuta
     const sposta = async (s, soc) => {
@@ -1476,6 +1485,7 @@
               [s.ospiti_interni ? `${T.ospiti_interni}: ${s.ospiti_interni}` : null,
                s.ospiti_esterni ? `${T.ospiti_esterni}: ${s.ospiti_esterni}` : null,
                s.cliente ? `${T.cliente}: ${s.cliente}` : null].filter(Boolean).join(' · ')) : null,
+            s.commessa ? el('span', { class: 'sotto' }, `${T.commessa}: ${s.commessa}` + (s.rifatturabile ? '' : ` · ${T.non_rifatturabile}`)) : null,
             s.iva_righe ? el('span', { class: 'sotto' }, `${T.iva_col} ${ivaTesto(s.iva_righe, s.valuta)}`)
               : s.iva != null ? el('span', { class: 'sotto' }, `${T.iva_col} ${soldi(s.iva, s.valuta)}`) : null,
             el('div', {}, (s.avvisi || []).map(chipAvviso)),
@@ -1486,6 +1496,15 @@
             el('div', { class: 'bottoni' },
               n.modificabile ? el('button', { class: 'btn piccolo' + (s.confermata ? '' : ' primary'), type: 'button',
                 onclick: () => apriNota(id, { spesa: s.id }) }, s.confermata ? T.modifica : T.controlla) : null,
+              !n.modificabile && gestore() && elencoCommesse.length ? el('button', { class: 'btn piccolo', type: 'button', onclick: () => {
+                const sc = selectCommessa(s.commessa_id || '');
+                const rf = el('input', { type: 'checkbox', checked: s.rifatturabile !== false });
+                riga.append(el('div', { class: 'azioni-modulo', style: 'grid-column:1 / -1;margin-top:4px' }, sc,
+                  el('label', { class: 'campo spunta' }, rf, T.rifatturabile_lbl),
+                  el('button', { class: 'btn piccolo primary', type: 'button',
+                    onclick: esegui(() => rpc('spesa_commessa', { sid: s.id, cid: sc.value || null, rifatturabile: rf.checked }), T.salvato) },
+                    T.salva_btn)));
+              } }, T.commessa) : null,
               n.modificabile && ammesseNote.length > 1 ? el('button', { class: 'btn piccolo', type: 'button', onclick: () => {
                 const altre = ammesseNote.filter(x => x !== n.societa_id);
                 const scelta = el('select', { class: 'filtro', 'aria-label': T.sposta_in },
@@ -1515,7 +1534,7 @@
 
     // --- modulo di una spesa (nuova o da controllare)
     const daAprire = opz.spesa ? n.spese.find(s => s.id === opz.spesa)
-      : opz.nuova ? { categoria: opz.nuova === 'chilometri' ? 'chilometri' : '', valuta: n.valuta } : null;
+      : opz.nuova ? { categoria: opz.nuova === 'chilometri' ? 'chilometri' : '', valuta: n.valuta, commessa_id: opz.commessa || null } : null;
     if (daAprire && n.modificabile) {
       const prossima = n.spese.find(x => !x.confermata && x.id !== daAprire.id);
       boxModulo.append(moduloSpesa(n, daAprire, veicoli, () => aggiorna(prossima ? { spesa: prossima.id } : undefined),
@@ -1552,6 +1571,8 @@
       interni: el('input', { type: 'text', value: s.ospiti_interni || '', maxlength: '300' }),
       esterni: el('input', { type: 'text', value: s.ospiti_esterni || '', maxlength: '300' }),
       cliente: el('input', { type: 'text', value: s.cliente || '', maxlength: '120' }),
+      commessa: selectCommessa(s.commessa_id || ''),
+      rifatt: el('input', { type: 'checkbox', checked: s.rifatturabile !== false }),
       veicolo: el('select', {}, veicoli.filter(v => v.attivo || v.id === s.veicolo_id).map(v =>
         el('option', { value: v.id, selected: v.id === s.veicolo_id }, `${v.descrizione}${v.targa ? ' · ' + v.targa : ''}`))),
       partenza: el('input', { type: 'text', value: s.partenza || '', maxlength: '200' }),
@@ -1565,6 +1586,12 @@
       campo(T.valuta, f.valuta), cCambio, campo(T.iva, f.iva), campo(T.pagato_con, f.pagato)];
     const chilometri = [campo(T.veicolo, f.veicolo), campo(T.partenza, f.partenza), campo(T.arrivo, f.arrivo), campo(T.km, f.km)];
     const risultato = el('p', { class: 'anteprima largo' });
+    const cCommessa = campo(T.commessa, f.commessa);
+    const cRifatt = el('label', { class: 'campo spunta' }, f.rifatt, T.rifatturabile_lbl);
+    cCommessa.hidden = !elencoCommesse.some(c => c.attiva || c.id === s.commessa_id);
+    const perCommessa = () => { cRifatt.hidden = cCommessa.hidden || !f.commessa.value; };
+    f.commessa.addEventListener('change', perCommessa);
+    perCommessa();
     const avvisi = el('div', { class: 'largo' });
     const msg = el('p', { class: 'msg', role: 'status' });
     const veicolo = () => veicoli.find(v => v.id === f.veicolo.value);
@@ -1689,7 +1716,8 @@
       const km = f.categoria.value === 'chilometri';
       const val = (f.valuta.value || '').toUpperCase();
       const dati = { id: s.id || null, nota_id: n.id, confermata: true, data: f.data.value, categoria: f.categoria.value,
-        descrizione: f.descrizione.value, cliente: f.cliente.value };
+        descrizione: f.descrizione.value, cliente: f.cliente.value,
+        commessa_id: f.commessa.value || null, rifatturabile: f.rifatt.checked };
       if (km) Object.assign(dati, { veicolo_id: f.veicolo.value, km: f.km.value, partenza: f.partenza.value, arrivo: f.arrivo.value });
       else Object.assign(dati, { esercente: f.esercente.value, paese: f.paese.value, importo: f.importo.value, valuta: val,
         cambio: val !== n.valuta ? f.cambio.value : null, cambio_fonte: fonte, iva: f.iva.value, pagato_con: f.pagato.value,
@@ -1712,7 +1740,7 @@
         el('div', { class: 'modulo', style: 'margin-top:8px' },
           letto, campo(T.data_spesa, f.data), campo(T.categoria, f.categoria),
           campo(T.motivo, f.descrizione, null, 'largo'),
-          ...normali, boxIva, ...chilometri, ...cOspiti, campo(T.cliente, f.cliente),
+          ...normali, boxIva, ...chilometri, ...cOspiti, campo(T.cliente, f.cliente), cCommessa, cRifatt,
           risultato, avvisi),
         anteprima),
       el('datalist', { id: 'lista-paesi' }, PAESI.map(p => el('option', { value: p }))),
@@ -1732,7 +1760,8 @@
     const intest = [...(conPersona ? [T.cognome, T.nome, T.codice_fiscale + ' / ' + T.numero_avs, T.nota_col, T.approvata_il, T.rimborso] : []),
       T.data_spesa, T.categoria, T.motivo, T.esercente, T.paese, T.importo, T.valuta, T.iva_col, T.iva_per_aliquota,
       T.cambio_col, T.importo_nota, T.valuta_nota,
-      T.rimborsabile, T.pagato_con, T.km, T.tariffa, T.partenza, T.arrivo, T.ospiti_interni, T.ospiti_esterni, T.cliente, T.avvisi];
+      T.rimborsabile, T.pagato_con, T.km, T.tariffa, T.partenza, T.arrivo, T.ospiti_interni, T.ospiti_esterni, T.cliente, T.commessa,
+      T.rifatturabile_lbl, T.avvisi];
     const righe = [intest];
     for (const s of spese) {
       righe.push([...(conPersona ? [s.cognome, s.nome, s.codice_fiscale || s.numero_avs || '', `${s.numero} ${s.titolo}`,
@@ -1742,7 +1771,8 @@
         (s.iva_righe || []).map(r => `${n2(r.aliquota)}%: ${n2(r.imponibile)} + ${n2(r.imposta)}`).join('; '),
         n2(s.cambio), n2(s.importo_nota), s.valuta_nota, s.rimborsabile ? T.si : T.no,
         s.pagato_con && s.km == null ? T['pag_' + s.pagato_con] : '', n2(s.km), n2(s.tariffa), s.partenza, s.arrivo, s.ospiti_interni,
-        s.ospiti_esterni, s.cliente, (s.avvisi || []).map(a => T['avv_' + a] || a).join(', ')]);
+        s.ospiti_esterni, s.cliente, s.commessa || '', s.commessa ? (s.rifatturabile === false ? T.no : T.si) : '',
+        (s.avvisi || []).map(a => T['avv_' + a] || a).join(', ')]);
     }
     return righe;
   }
@@ -1779,6 +1809,216 @@
       if (/\.pdf$/i.test(s.ricevuta)) { d.append(` — ${T.pdf_allegato}`); box.append(d); continue; }
       try {
         const { data: blob } = await sb.storage.from(RICEVUTE).download(s.ricevuta);
+        if (blob) { const img = w.document.createElement('img'); img.src = URL.createObjectURL(blob); d.append(w.document.createElement('br'), img); }
+      } catch (e) { /* la ricevuta resta nell'app */ }
+      box.append(d);
+    }
+    setTimeout(() => w.print(), 400);
+  }
+
+  // ------------------------------------------------------------ commesse
+  // Migrazione 15. Una commessa (o gruppo di spese) raccoglie spese di persone e
+  // note diverse: l'estratto converte tutto nella valuta della commessa (cambio
+  // BCE del giorno della spesa) e diventa la nota spese da mandare al cliente.
+  let elencoCommesse = [];
+  const etichettaCommessa = c => `${c.codice} · ${c.nome}`;
+  const selectCommessa = (valore, vuoto) => el('select', {},
+    el('option', { value: '' }, vuoto || T.nessuna_commessa),
+    elencoCommesse.filter(c => c.attiva || c.id === valore).map(c =>
+      el('option', { value: c.id, selected: c.id === valore }, etichettaCommessa(c) + (c.attiva ? '' : ` (${T.chiusa})`))));
+
+  async function vistaCommesse(main) {
+    elencoCommesse = await rpc('commesse_elenco');
+    const ammesse = societaPer('ufficio_personale', 'direzione');
+    const f = {
+      codice: el('input', { type: 'text', maxlength: '30', required: true, placeholder: 'DELTA-26', autocapitalize: 'characters' }),
+      nome: el('input', { type: 'text', maxlength: '120', required: true, placeholder: T.nome_commessa_ph }),
+      cliente: el('input', { type: 'text', maxlength: '120' }),
+      societa: el('select', {}, ammesse.map(s => el('option', { value: s.id }, s.nome))),
+      valuta: el('select', {}, VALUTE.map(v => el('option', { value: v }, v))),
+    };
+    const vSoc = () => { f.valuta.value = VALUTA_SOCIETA[f.societa.value] || 'EUR'; };
+    f.societa.addEventListener('change', vSoc); vSoc();
+    const msg = el('p', { class: 'msg', role: 'status' });
+    const nuova = el('details', { class: 'card' }, el('summary', {}, T.nuova_commessa),
+      el('form', { onsubmit: async e => {
+        e.preventDefault();
+        try {
+          const id = await rpc('commessa_salva', { dati: { codice: f.codice.value, nome: f.nome.value, cliente: f.cliente.value,
+            societa: f.societa.value, valuta: f.valuta.value } });
+          avviso(T.commessa_salvata);
+          await mostraSezione();
+          apriCommessa(id);
+        } catch (x) { msg.textContent = messaggioErrore(x); msg.className = 'msg err'; }
+      } },
+        el('div', { class: 'modulo', style: 'margin-top:10px' },
+          campo(T.codice_commessa, f.codice, T.codice_aiuto), campo(T.nome_commessa, f.nome), campo(T.cliente_commessa, f.cliente),
+          campo(T.societa_fattura, f.societa), campo(T.valuta_estratto, f.valuta)),
+        el('div', { class: 'azioni-modulo' }, el('button', { class: 'btn primary', type: 'submit' }, T.salva_btn), msg)));
+    const righe = elencoCommesse.map(c => el('tr', { class: 'cliccabile', onclick: () => apriCommessa(c.id) },
+      el('td', {}, el('strong', {}, c.codice), el('span', { class: 'sotto' }, [c.nome, c.cliente].filter(Boolean).join(' · '))),
+      el('td', {}, nomeSocieta(c.societa)),
+      el('td', {}, c.valuta),
+      el('td', { class: 'num' }, String(c.n_spese), Number(c.n_spese) !== Number(c.n_rifatturabili)
+        ? el('span', { class: 'sotto' }, T.di_cui_rifatturabili(Number(c.n_rifatturabili))) : null),
+      el('td', {}, el('span', { class: 'stato ' + (c.attiva ? 'approvata' : 'annullata') }, c.attiva ? T.attiva_commessa_breve : T.chiusa)),
+      el('td', { class: 'azioni' }, el('button', { class: 'btn piccolo', type: 'button',
+        onclick: e => { e.stopPropagation(); apriCommessa(c.id); } }, T.apri))));
+    main.replaceChildren(
+      el('div', { class: 'sezione-testa' }, el('div', {}, el('h1', {}, T.sez_commesse), el('p', { class: 'spiega' }, T.commesse_spiega))),
+      ammesse.length ? nuova : null,
+      el('div', { class: 'card' }, tabella([T.commessa, T.societa_fattura, T.valuta, { t: T.spese_col, c: 'num' }, T.stato, ''], righe,
+        T.nessuna_commessa_ancora)));
+  }
+
+  const filtriEstratto = { dal: '', al: '', daApprovare: false, soloRifatturabili: true, persone: true };
+  async function apriCommessa(id) {
+    let c;
+    try { elencoCommesse = await rpc('commesse_elenco'); c = elencoCommesse.find(x => x.id === id); } catch (e) { errore(e); return; }
+    if (!c) return;
+    const corpo = el('div', {});
+    apriVelo(el('div', { class: 'pannello largo', role: 'dialog', 'aria-modal': 'true', 'aria-label': c.nome },
+      el('div', { class: 'pannello-testa' },
+        el('div', {}, el('h2', {}, etichettaCommessa(c)), el('span', { class: 'sotto' },
+          [c.cliente, nomeSocieta(c.societa), c.valuta, c.attiva ? null : T.chiusa].filter(Boolean).join(' · '))),
+        el('button', { class: 'btn piccolo', type: 'button', onclick: chiudiPannello }, T.chiudi)),
+      corpo));
+    // --- dati della commessa
+    if (c.gestisci) {
+      const f = {
+        codice: el('input', { type: 'text', value: c.codice, maxlength: '30', required: true }),
+        nome: el('input', { type: 'text', value: c.nome, maxlength: '120', required: true }),
+        cliente: el('input', { type: 'text', value: c.cliente || '', maxlength: '120' }),
+        societa: el('select', {}, societaPer('ufficio_personale', 'direzione').map(s =>
+          el('option', { value: s.id, selected: s.id === c.societa }, s.nome))),
+        valuta: el('select', {}, VALUTE.map(v => el('option', { value: v, selected: v === c.valuta }, v))),
+        attiva: el('input', { type: 'checkbox', checked: c.attiva }),
+      };
+      const msg = el('p', { class: 'msg', role: 'status' });
+      corpo.append(el('details', { class: 'card' }, el('summary', {}, T.dati_commessa),
+        el('form', { onsubmit: async e => {
+          e.preventDefault();
+          try {
+            await rpc('commessa_salva', { dati: { id: c.id, codice: f.codice.value, nome: f.nome.value, cliente: f.cliente.value,
+              societa: f.societa.value, valuta: f.valuta.value, attiva: f.attiva.checked } });
+            avviso(T.commessa_salvata);
+            await mostraSezione();
+            apriCommessa(c.id);
+          } catch (x) { msg.textContent = messaggioErrore(x); msg.className = 'msg err'; }
+        } },
+          el('div', { class: 'modulo', style: 'margin-top:10px' },
+            campo(T.codice_commessa, f.codice), campo(T.nome_commessa, f.nome), campo(T.cliente_commessa, f.cliente),
+            campo(T.societa_fattura, f.societa), campo(T.valuta_estratto, f.valuta),
+            el('label', { class: 'campo spunta' }, f.attiva, T.attiva_commessa)),
+          el('div', { class: 'azioni-modulo' }, el('button', { class: 'btn primary', type: 'submit' }, T.salva_btn), msg))));
+    }
+    // --- estratto
+    const fe = filtriEstratto;
+    const dal = el('input', { type: 'date', value: fe.dal }), al = el('input', { type: 'date', value: fe.al });
+    const daApprovare = el('input', { type: 'checkbox', checked: fe.daApprovare });
+    const soloRif = el('input', { type: 'checkbox', checked: fe.soloRifatturabili });
+    const persone = el('input', { type: 'checkbox', checked: fe.persone });
+    const box = el('div', {}, el('p', { class: 'carica' }, T.carico));
+    let righe = [];
+    const cambi = {};
+    const converti = async r => {
+      if (r.importo == null) return null;
+      if (r.valuta === c.valuta) return Number(r.importo);
+      if (r.valuta_nota === c.valuta && r.importo_nota != null) return Number(r.importo_nota);
+      const k = `${r.data}|${r.valuta}`;
+      if (!(k in cambi)) cambi[k] = await cambioBce(r.data, r.valuta, c.valuta);
+      const t = cambi[k];
+      return t && t.cambio ? Math.round(Number(r.importo) * Number(t.cambio) * 100) / 100 : null;
+    };
+    const disegna = async () => {
+      Object.assign(fe, { dal: dal.value, al: al.value, daApprovare: daApprovare.checked, soloRifatturabili: soloRif.checked, persone: persone.checked });
+      box.replaceChildren(el('p', { class: 'carica' }, T.carico));
+      let est;
+      try {
+        est = await rpc('commessa_estratto', { cid: c.id, dal: dal.value || null, al: al.value || null,
+          stati: daApprovare.checked ? ['inviata', 'approvata', 'rimborsata'] : ['approvata', 'rimborsata'],
+          solo_rifatturabili: soloRif.checked });
+      } catch (e) { box.replaceChildren(el('p', { class: 'vuoto' }, T.carica_errore)); errore(e); return; }
+      righe = est.righe;
+      for (const r of righe) r.in_commessa = await converti(r);
+      const mancanti = righe.filter(r => r.in_commessa == null).length;
+      const totale = Math.round(righe.reduce((t, r) => t + (r.in_commessa || 0), 0) * 100) / 100;
+      const tr = righe.map(r => el('tr', {},
+        el('td', {}, data(r.data)),
+        persone.checked ? el('td', {}, r.persona) : null,
+        el('td', {}, r.descrizione || '', el('span', { class: 'sotto' }, [nomeCategoria(r.categoria), r.esercente,
+          r.km != null ? `${num(r.km)} ${r.unita || 'km'} · ${r.partenza || ''} → ${r.arrivo || ''}` : null].filter(Boolean).join(' · '))),
+        el('td', { class: 'num' }, soldi(r.importo, r.valuta)),
+        el('td', { class: 'num' }, r.in_commessa != null ? soldi(r.in_commessa, c.valuta) : el('span', { class: 'attenzione' }, T.cambio_mancante_riga)),
+        el('td', {}, T.nota_n(r.numero), el('span', { class: 'sotto' }, T['nota_' + r.stato] || r.stato),
+          r.rifatturabile ? null : el('span', { class: 'sotto' }, T.non_rifatturabile)),
+        el('td', { class: 'azioni' }, r.gestisci ? conConferma(T.togli_da_commessa, T.conferma_togli_commessa, async () => {
+          try { await rpc('spesa_commessa', { sid: r.id, cid: null, rifatturabile: true }); avviso(T.salvato); disegna(); }
+          catch (e) { errore(e); }
+        }, 'neg') : null)));
+      const intest = [T.data_spesa, persone.checked ? T.persona : null, T.motivo, { t: T.importo, c: 'num' },
+        { t: T.importo_in(c.valuta), c: 'num' }, T.nota_col, ''].filter(Boolean);
+      box.replaceChildren(
+        tabella(intest, tr, T.nessuna_spesa_commessa),
+        righe.length ? el('p', { class: 'totale-estratto' }, `${T.totale}: `, el('strong', {}, soldi(totale, c.valuta)),
+          mancanti ? el('span', { class: 'attenzione' }, ' · ' + T.righe_senza_cambio(mancanti)) : null) : null,
+        el('div', { class: 'azioni-modulo' },
+          el('button', { class: 'btn primary', type: 'button', disabled: !righe.length, onclick: () => stampaEstratto(c, righe, totale, persone.checked) }, T.pdf_cliente),
+          el('button', { class: 'btn', type: 'button', disabled: !righe.length, onclick: () => csvEstratto(c, righe) }, T.scarica_csv)));
+    };
+    [dal, al, daApprovare, soloRif, persone].forEach(x => x.addEventListener('change', disegna));
+    corpo.append(el('div', { class: 'card' }, el('h3', {}, T.estratto),
+      el('p', { class: 'spiega', style: 'margin:2px 0 10px' }, T.estratto_spiega(c.valuta)),
+      el('div', { class: 'filtri' }, campo(T.disp_dal, dal), campo(T.disp_al, al),
+        el('label', { class: 'campo spunta' }, daApprovare, T.includi_da_approvare),
+        el('label', { class: 'campo spunta' }, soloRif, T.solo_rifatturabili),
+        el('label', { class: 'campo spunta' }, persone, T.mostra_persone)),
+      box));
+    disegna();
+  }
+
+  function csvEstratto(c, righe) {
+    const n2 = v => (v == null || v === '' ? '' : (L === 'it' ? String(Number(v)).replace('.', ',') : String(Number(v))));
+    const out = [[T.data_spesa, T.persona, T.categoria, T.motivo, T.esercente, T.paese, T.importo, T.valuta, T.importo_in(c.valuta),
+      T.iva_col, T.iva_per_aliquota, T.nota_col, T.stato, T.rifatturabile_lbl]];
+    for (const r of righe) out.push([data(r.data), r.persona, L === 'it' ? r.categoria_it : r.categoria_en, r.descrizione, r.esercente,
+      r.paese, n2(r.importo), r.valuta, n2(r.in_commessa), n2(r.iva),
+      (r.iva_righe || []).map(x => `${n2(x.aliquota)}%: ${n2(x.imponibile)} + ${n2(x.imposta)}`).join('; '),
+      r.numero, T['nota_' + r.stato] || r.stato, r.rifatturabile ? T.si : T.no]);
+    scaricaCsv(`commessa-${c.codice}.csv`, out);
+  }
+
+  // la nota spese per il cliente: intestazione, spese convertite, totale e ricevute
+  async function stampaEstratto(c, righe, totale, conPersone) {
+    const w = window.open('', '_blank');
+    if (!w) return;
+    const esc = t => String(t == null ? '' : t).replace(/[&<>"]/g, x => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[x]));
+    const periodo = [righe[0].data, righe[righe.length - 1].data].map(data);
+    const tr = righe.map(r => `<tr><td>${esc(data(r.data))}</td>${conPersone ? `<td>${esc(r.persona)}</td>` : ''}
+      <td>${esc(r.descrizione || '')}<br><small>${esc([nomeCategoria(r.categoria), r.esercente].filter(Boolean).join(' · '))}</small></td>
+      <td style="text-align:right">${esc(soldi(r.importo, r.valuta))}</td>
+      <td style="text-align:right">${esc(r.in_commessa != null ? soldi(r.in_commessa, c.valuta) : T.cambio_mancante_riga)}</td></tr>`).join('');
+    w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${esc(T.nota_cliente_titolo(c.codice))}</title>
+      <style>body{font:12px/1.4 -apple-system,Segoe UI,Arial,sans-serif;color:#111;margin:28px}h1{font-size:18px;margin:0 0 4px}
+      table{border-collapse:collapse;width:100%;margin:16px 0}td,th{border-bottom:1px solid #ddd;padding:5px 6px;text-align:left;vertical-align:top}
+      small{color:#666}.tot{font-size:14px}.ric{page-break-inside:avoid;margin:18px 0}.ric img{max-width:100%;max-height:900px;border:1px solid #ddd}</style></head><body>
+      <h1>${esc(T.nota_cliente_titolo(c.nome))}</h1>
+      <p>${esc([c.cliente ? T.per_cliente(c.cliente) : null, T.commessa + ' ' + c.codice, nomeSocieta(c.societa)].filter(Boolean).join(' · '))}<br>
+      ${esc(T.periodo_dal_al(periodo[0], periodo[1]))}</p>
+      <table><thead><tr><th>${esc(T.data_spesa)}</th>${conPersone ? `<th>${esc(T.persona)}</th>` : ''}<th>${esc(T.motivo)}</th>
+      <th style="text-align:right">${esc(T.importo_originale)}</th><th style="text-align:right">${esc(T.importo_in(c.valuta))}</th></tr></thead>
+      <tbody>${tr}</tbody></table>
+      <p class="tot"><strong>${esc(T.totale)}: ${esc(soldi(totale, c.valuta))}</strong></p>
+      <p><small>${esc(T.cambi_nota)}</small></p><div id="ricevute"></div></body></html>`);
+    w.document.close();
+    const box = w.document.getElementById('ricevute');
+    for (const r of righe.filter(x => x.ricevuta)) {
+      const d = w.document.createElement('div');
+      d.className = 'ric';
+      d.textContent = `${data(r.data)} · ${r.descrizione || ''}`;
+      if (/\.pdf$/i.test(r.ricevuta)) { d.append(` — ${T.pdf_allegato}`); box.append(d); continue; }
+      try {
+        const { data: blob } = await sb.storage.from(RICEVUTE).download(r.ricevuta);
         if (blob) { const img = w.document.createElement('img'); img.src = URL.createObjectURL(blob); d.append(w.document.createElement('br'), img); }
       } catch (e) { /* la ricevuta resta nell'app */ }
       box.append(d);

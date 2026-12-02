@@ -248,3 +248,5 @@ select.filtro{width:auto}
 .card.torna[open] summary{color:var(--neg)}
 .gruppo-doc + .gruppo-doc{margin-top:14px}
 .gruppo-doc h4{margin:10px 0 4px; font-size:12px; text-transform:uppercase; letter-spacing:.05em; color:var(--muted)}
+.totale-estratto{margin:12px 0 0; font-size:14px}
+details.card > summary{cursor:pointer; font-weight:600}
