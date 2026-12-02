@@ -270,6 +270,9 @@ window.TESTI = {
     iva_non_quadra_spiega: x => `Imponibili e IVA sommano ${x}: non tornano con l'importo pagato.`,
     avv_iva_non_quadra: 'IVA non torna',
     rileggi: 'Rileggi la ricevuta', riletta: 'Ricevuta riletta: controlla i campi e conferma.',
+    gruppo_doc_contratto: 'Contratti e comunicazioni di assunzione', gruppo_doc_policy: 'Regolamenti',
+    gruppo_doc_altro: 'Altri documenti', gruppo_doc_fattura: 'Fatture', gruppo_doc_cu: 'Certificazioni uniche',
+    gruppo_doc_cedolino: 'Cedolini',
     // tornare indietro (migrazione 14)
     torna_indietro: 'Torna indietro', conferma_ritorno: 'Confermi? Torna indietro',
     motivo_ritorno: 'Motivo (obbligatorio: resta sulla nota e nel registro)',
@@ -538,6 +541,9 @@ window.TESTI = {
     iva_non_quadra_spiega: x => `Net amounts and VAT add up to ${x}: they do not match the amount paid.`,
     avv_iva_non_quadra: 'VAT does not add up',
     rileggi: 'Read the receipt again', riletta: 'Receipt read again: check the fields and confirm.',
+    gruppo_doc_contratto: 'Contracts and hiring notices', gruppo_doc_policy: 'Policies',
+    gruppo_doc_altro: 'Other documents', gruppo_doc_fattura: 'Invoices', gruppo_doc_cu: 'Tax certificates',
+    gruppo_doc_cedolino: 'Payslips',
     // going back (migration 14)
     torna_indietro: 'Go back', conferma_ritorno: 'Sure? Go back',
     motivo_ritorno: 'Reason (required: it stays on the report and in the log)',

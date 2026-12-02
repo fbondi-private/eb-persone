@@ -353,7 +353,8 @@
   }
 
   async function vistaDocumenti(main) {
-    const docs = await rpc('documenti_elenco', { pid: profilo.persona.id });
+    const docs = (await rpc('documenti_elenco', { pid: profilo.persona.id }))
+      .sort((a, b) => ORDINE_DOC.indexOf(a.categoria) - ORDINE_DOC.indexOf(b.categoria));
     const righe = docs.map(d => el('tr', {},
       el('td', {}, d.titolo, el('span', { class: 'sotto' }, T['cat_' + d.categoria])),
       el('td', {}, d.mese ? new Date(d.mese + 'T00:00:00').toLocaleDateString(loc(), { month: 'long', year: 'numeric' }) : data(d.caricato_il)),
@@ -763,11 +764,19 @@
     box.replaceChildren(...parti.filter(Boolean));
   }
 
+  // nella scheda i documenti si raggruppano per tipo: contratti e Unilav in cima, i cedolini (tanti) in fondo
+  const ORDINE_DOC = ['contratto', 'policy', 'altro', 'fattura', 'cu', 'cedolino'];
+  const gruppiDocumenti = docs => ORDINE_DOC.map(c => [c, docs.filter(d => d.categoria === c)])
+    .concat([['', docs.filter(d => !ORDINE_DOC.includes(d.categoria))]]).filter(([, l]) => l.length);
   async function disegnaDocumentiPersona(p, box) {
     let docs;
     try { docs = await rpc('documenti_elenco', { pid: p.id }); } catch (e) { box.lastChild.textContent = T.carica_errore; return; }
-    box.replaceChildren(el('h3', {}, T.documenti_persona), elencoDocumenti(docs, false, () => disegnaDocumentiPersona(p, box)),
-      moduloCarica([p], () => disegnaDocumentiPersona(p, box)));
+    const dopo = () => disegnaDocumentiPersona(p, box);
+    box.replaceChildren(el('h3', {}, T.documenti_persona),
+      ...(docs.length ? gruppiDocumenti(docs).map(([c, l]) => el('div', { class: 'gruppo-doc' },
+        el('h4', {}, `${T['gruppo_doc_' + c] || T.cat_altro} (${l.length})`), elencoDocumenti(l, false, dopo)))
+        : [el('p', { class: 'vuoto' }, T.documenti_vuoto)]),
+      moduloCarica([p], dopo));
   }
 
   // ========================================================== documenti

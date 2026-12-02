@@ -246,3 +246,5 @@ select.filtro{width:auto}
   background:var(--surface); color:var(--ink); text-align:right}
 .card.torna summary{cursor:pointer; font-weight:600; color:var(--muted); font-size:13.5px}
 .card.torna[open] summary{color:var(--neg)}
+.gruppo-doc + .gruppo-doc{margin-top:14px}
+.gruppo-doc h4{margin:10px 0 4px; font-size:12px; text-transform:uppercase; letter-spacing:.05em; color:var(--muted)}
