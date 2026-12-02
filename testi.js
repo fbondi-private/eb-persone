@@ -139,7 +139,7 @@ window.TESTI = {
 
     // riepilogo
     riepilogo_spiega: 'Ore e ferie per persona. Le assenze diverse da ferie e permessi sono sommate, senza il motivo.',
-    ferie_permessi: 'Ferie e permessi (ore)', altre_assenze: 'Altre assenze (ore)', ferie_residue: 'Ferie residue',
+    ferie_permessi: 'Ferie e permessi (ore)', altre_assenze: 'Altre assenze (ore)', ferie_residue: 'Ferie residue (giorni)', permessi_residui: 'Permessi residui (ore)',
   },
 
   en: {
@@ -269,6 +269,6 @@ window.TESTI = {
     dettaglio: 'Absence details',
 
     riepilogo_spiega: 'Hours and leave per person. Absences other than leave are added up, without the reason.',
-    ferie_permessi: 'Leave (hours)', altre_assenze: 'Other absence (hours)', ferie_residue: 'Leave left',
+    ferie_permessi: 'Leave (hours)', altre_assenze: 'Other absence (hours)', ferie_residue: 'Leave left (days)', permessi_residui: 'Time off left (hours)',
   },
 };

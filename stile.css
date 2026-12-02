@@ -133,6 +133,8 @@ th{text-align:left; font-weight:600; color:var(--muted); font-size:12px; text-tr
 td{padding:9px 10px; border-bottom:1px solid var(--line-soft); vertical-align:top}
 tr:last-child td{border-bottom:0}
 td.num, th.num{text-align:right; font-variant-numeric:tabular-nums}
+/* le intestazioni dei numeri vanno a capo: le tabelle larghe stanno nello schermo */
+th.num{white-space:normal; min-width:72px}
 td.azioni{white-space:nowrap; text-align:right}
 td.azioni .btn{margin-left:4px}
 tr.cliccabile{cursor:pointer} tr.cliccabile:hover td{background:var(--surface-2)}

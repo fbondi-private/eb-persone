@@ -793,13 +793,14 @@
       el('td', {}, nomeSocieta(x.societa)), el('td', {}, x.persona),
       el('td', { class: 'num' }, num(x.ore_contratto)), el('td', { class: 'num' }, num(x.ore_lavorate)),
       el('td', { class: 'num' }, num(x.ferie_permessi)), el('td', { class: 'num' }, num(x.altre_assenze)),
-      el('td', { class: 'num' }, num(x.ferie_residue))));
+      el('td', { class: 'num' }, num(x.ferie_residue)), el('td', { class: 'num' }, num(x.permessi_residui))));
     main.replaceChildren(
       el('div', { class: 'sezione-testa' },
         el('div', {}, el('h1', {}, T.sez_riepilogo), el('p', { class: 'spiega' }, T.riepilogo_spiega)),
         el('div', { class: 'strumenti' }, selectMese(meseRiepilogo, e => { meseRiepilogo = e.target.value; mostraSezione(); }))),
       el('div', { class: 'card' }, tabella([T.societa, T.persona, { t: T.ore_contratto, c: 'num' }, { t: T.ore_lavorate, c: 'num' },
-        { t: T.ferie_permessi, c: 'num' }, { t: T.altre_assenze, c: 'num' }, { t: T.ferie_residue, c: 'num' }], righe)));
+        { t: T.ferie_permessi, c: 'num' }, { t: T.altre_assenze, c: 'num' }, { t: T.ferie_residue, c: 'num' },
+        { t: T.permessi_residui, c: 'num' }], righe)));
   }
 
   // ============================================================ avvio
