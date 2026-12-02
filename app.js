@@ -39,7 +39,9 @@
   };
   const num = n => (n == null || n === '' ? '–'
     : new Intl.NumberFormat(loc(), { maximumFractionDigits: 2 }).format(Number(n)));
-  const oggi = () => new Date().toISOString().slice(0, 10);
+  // la data di oggi nel fuso del browser (con toISOString, dopo mezzanotte risultava ancora ieri)
+  const oggi = () => { const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
   const meseCorrente = () => oggi().slice(0, 8) + '01';
   function mesi(indietro = 14, avanti = 2) {
     const out = [];
@@ -1404,6 +1406,7 @@
       n.stato === 'rimborsata' ? el('p', { class: 'spiega' },
         T.rimborsata_d(data(n.rimborsata_il), T['modo_' + n.rimborso_modo] || n.rimborso_modo, n.rimborso_nota || '')) : null,
       n.stato === 'approvata' && n.rimborso_modo ? el('p', { class: 'spiega' }, T.rimborso_previsto(T['modo_' + n.rimborso_modo])) : null,
+      n.tornata_il ? el('p', { class: 'spiega' }, T.tornata_d(data(n.tornata_il), n.tornata_da_nome || '', n.tornata_motivo || '')) : null,
       azioni, msg));
 
     // --- chi approva
@@ -1430,6 +1433,20 @@
         el('div', { class: 'azioni-modulo' }, el('button', { class: 'btn primary', type: 'button',
           onclick: esegui(() => rpc('nota_rimborsata', { nid: id, quando: quando.value, modo: modo.value, nota: nota.value || null }),
             T.salvato) }, T.segna_rimborsata))));
+    }
+
+    // --- tornare indietro su un passaggio fatto per errore (migrazione 14), sempre con un motivo
+    if (n.puoi_tornare) {
+      const motivo = el('input', { type: 'text', maxlength: '500', placeholder: T.motivo_ritorno, 'aria-label': T.motivo_ritorno });
+      const busta = n.rimborso_modo === 'busta_paga' && ['approvata', 'rimborsata'].includes(n.stato);
+      corpo.append(el('details', { class: 'card torna' }, el('summary', {}, T.torna_indietro),
+        el('p', { class: 'spiega', style: 'margin:8px 0' }, T['torna_' + n.stato]),
+        busta ? el('p', { class: 'avviso-riga neg' }, T.avvisa_consulente) : null,
+        el('div', { class: 'azioni-modulo' }, el('label', { class: 'campo', style: 'flex:1' }, motivo),
+          conConferma(T.torna_indietro, T.conferma_ritorno, async () => {
+            if (!motivo.value.trim()) { avviso(T.err_motivo_mancante, true); motivo.focus(); return; }
+            await esegui(() => rpc('nota_torna_indietro', { nid: id, motivo: motivo.value }), T.nota_tornata)();
+          }, 'neg'))));
     }
 
     // --- spese

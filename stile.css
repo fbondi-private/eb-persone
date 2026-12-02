@@ -244,3 +244,5 @@ select.filtro{width:auto}
 .tab-iva td{padding:3px 6px; border:0}
 .tab-iva input{width:100%; font:inherit; font-size:13.5px; padding:6px 8px; border:1px solid var(--line); border-radius:6px;
   background:var(--surface); color:var(--ink); text-align:right}
+.card.torna summary{cursor:pointer; font-weight:600; color:var(--muted); font-size:13.5px}
+.card.torna[open] summary{color:var(--neg)}

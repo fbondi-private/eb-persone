@@ -270,6 +270,16 @@ window.TESTI = {
     iva_non_quadra_spiega: x => `Imponibili e IVA sommano ${x}: non tornano con l'importo pagato.`,
     avv_iva_non_quadra: 'IVA non torna',
     rileggi: 'Rileggi la ricevuta', riletta: 'Ricevuta riletta: controlla i campi e conferma.',
+    // tornare indietro (migrazione 14)
+    torna_indietro: 'Torna indietro', conferma_ritorno: 'Confermi? Torna indietro',
+    motivo_ritorno: 'Motivo (obbligatorio: resta sulla nota e nel registro)',
+    torna_approvata: 'La nota torna «da approvare»: la decisione e la modalità di rimborso si azzerano, poi si decide di nuovo.',
+    torna_rimborsata: 'La nota torna «approvata»: la data e la nota del rimborso si cancellano.',
+    torna_respinta: 'La nota torna «da approvare» e si può decidere di nuovo.',
+    torna_da_correggere: 'La nota torna «da approvare» senza aspettare la correzione della persona.',
+    avvisa_consulente: 'È una nota da rimborsare in busta paga: se il consulente del lavoro l\'ha già ricevuta o messa nel cedolino, avvisalo.',
+    nota_tornata: 'Nota riportata indietro.', tornata_d: (d, chi, m) => `Riportata indietro il ${d} da ${chi}: ${m}`,
+    err_nessun_ritorno: 'Da questo stato non si torna indietro.',
   },
 
   en: {
@@ -528,5 +538,15 @@ window.TESTI = {
     iva_non_quadra_spiega: x => `Net amounts and VAT add up to ${x}: they do not match the amount paid.`,
     avv_iva_non_quadra: 'VAT does not add up',
     rileggi: 'Read the receipt again', riletta: 'Receipt read again: check the fields and confirm.',
+    // going back (migration 14)
+    torna_indietro: 'Go back', conferma_ritorno: 'Sure? Go back',
+    motivo_ritorno: 'Reason (required: it stays on the report and in the log)',
+    torna_approvata: 'The report goes back to "to approve": the decision and the reimbursement method are cleared, then it is decided again.',
+    torna_rimborsata: 'The report goes back to "approved": the reimbursement date and note are cleared.',
+    torna_respinta: 'The report goes back to "to approve" and can be decided again.',
+    torna_da_correggere: 'The report goes back to "to approve" without waiting for the person\'s correction.',
+    avvisa_consulente: 'This report is reimbursed through payroll: if the payroll consultant already received it or added it to a payslip, let them know.',
+    nota_tornata: 'Report moved back.', tornata_d: (d, chi, m) => `Moved back on ${d} by ${chi}: ${m}`,
+    err_nessun_ritorno: 'This report cannot go back from its current state.',
   },
 };
