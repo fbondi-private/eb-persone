@@ -737,16 +737,18 @@
     // i documenti senza mese (documenti d'identità, contratti vecchi) spariscono solo se si filtra per anno o mese
     const visibili = docs.filter(d => (!f.societa || d.societa === f.societa) && (!f.persona || d.persona_id === f.persona)
       && (!f.anno || (d.mese || '').startsWith(f.anno)) && (!f.mese || (d.mese || '').slice(5, 7) === f.mese));
+    // i filtri stanno sopra l'elenco, sotto il box per caricare (chiesto da Franco)
     main.replaceChildren(
-      el('div', { class: 'sezione-testa' }, el('h1', {}, T.sez_archivio),
-        el('div', { class: 'strumenti' },
+      el('div', { class: 'sezione-testa' }, el('h1', {}, T.sez_archivio)),
+      el('div', { class: 'card' }, moduloCarica(conDocumenti, () => mostraSezione()) || el('p', { class: 'spiega' }, T.solo_lettura)),
+      el('div', { class: 'card' },
+        el('div', { class: 'filtri' },
           selectFiltro(T.societa, T.tutte_aziende, f.societa, societa.filter(s => s.attiva).map(s => [s.id, s.nome]), v => imposta('societa', v)),
           selectFiltro(T.persona, T.tutte_persone, f.persona, personeSoc.map(p => [p.id, `${p.cognome} ${p.nome}`]), v => imposta('persona', v)),
           selectFiltro(T.anno, T.tutti_anni, f.anno, anni.map(a => [a, a]), v => imposta('anno', v)),
           selectFiltro(T.mese, T.tutti_mesi, f.mese, Array.from({ length: 12 }, (_, i) => [String(i + 1).padStart(2, '0'), nomeMese(i)]),
-            v => imposta('mese', v)))),
-      el('div', { class: 'card' }, moduloCarica(conDocumenti, () => mostraSezione()) || el('p', { class: 'spiega' }, T.solo_lettura)),
-      el('div', { class: 'card' }, el('p', { class: 'spiega', style: 'margin-top:0' }, T.n_documenti(visibili.length, docs.length)),
+            v => imposta('mese', v)),
+          el('span', { class: 'spiega' }, T.n_documenti(visibili.length, docs.length))),
         elencoDocumenti(visibili, true, () => mostraSezione())));
   }
 

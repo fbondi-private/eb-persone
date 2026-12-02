@@ -167,6 +167,8 @@ tr.cliccabile{cursor:pointer} tr.cliccabile:hover td{background:var(--surface-2)
 .msg{font-size:13px; color:var(--muted); min-height:1.2em}
 .msg.err{color:var(--neg)} .msg.ok{color:var(--pos)}
 select.filtro{width:auto}
+.filtri{display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin:0 0 12px}
+.filtri .spiega{margin:0 0 0 4px}
 
 /* pannello laterale (scheda persona) */
 .velo{position:fixed; inset:0; background:rgba(10,14,20,.38); z-index:20; display:flex; justify-content:flex-end}
