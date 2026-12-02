@@ -261,6 +261,15 @@ window.TESTI = {
     err_dati_non_validi: 'Controlla i dati.', err_lettura_non_configurata: 'La lettura automatica non è ancora attiva.',
     err_limite_letture: 'Troppe letture automatiche oggi: compila a mano.', err_non_letta: 'Ricevuta non letta.',
     err_spesa_incompleta: 'Completa data, categoria, motivo, importo, valuta e pagamento.', err_veicolo: 'Controlla i dati del veicolo.',
+    // spostare una spesa, IVA per aliquota, rileggere (migrazioni 12 e 13)
+    forse_doppia: n => `letta, ma c'è già una spesa con la stessa data e lo stesso importo (nota N° ${n}): controlla`,
+    sposta: 'Sposta', sposta_in: 'Sposta nella società', spostata: s => `Spesa spostata in ${s}.`,
+    err_stessa_societa: 'La spesa è già in questa società.',
+    iva_col: 'IVA', iva_per_aliquota: 'IVA per aliquota', aggiungi_aliquota: '+ aliquota',
+    iva_aliquota: 'Aliquota %', iva_imponibile: 'Imponibile', iva_imposta: 'IVA',
+    iva_non_quadra_spiega: x => `Imponibili e IVA sommano ${x}: non tornano con l'importo pagato.`,
+    avv_iva_non_quadra: 'IVA non torna',
+    rileggi: 'Rileggi la ricevuta', riletta: 'Ricevuta riletta: controlla i campi e conferma.',
   },
 
   en: {
@@ -510,5 +519,14 @@ window.TESTI = {
     err_dati_non_validi: 'Check the data.', err_lettura_non_configurata: 'Automatic reading is not active yet.',
     err_limite_letture: 'Too many automatic readings today: fill it in.', err_non_letta: 'Receipt not read.',
     err_spesa_incompleta: 'Fill in date, category, purpose, amount, currency and payment.', err_veicolo: 'Check the vehicle details.',
+    // moving an expense, VAT by rate, reading again (migrations 12 and 13)
+    forse_doppia: n => `read, but an expense with the same date and amount already exists (report no. ${n}): check it`,
+    sposta: 'Move', sposta_in: 'Move to company', spostata: s => `Expense moved to ${s}.`,
+    err_stessa_societa: 'The expense is already in this company.',
+    iva_col: 'VAT', iva_per_aliquota: 'VAT by rate', aggiungi_aliquota: '+ rate',
+    iva_aliquota: 'Rate %', iva_imponibile: 'Net', iva_imposta: 'VAT',
+    iva_non_quadra_spiega: x => `Net amounts and VAT add up to ${x}: they do not match the amount paid.`,
+    avv_iva_non_quadra: 'VAT does not add up',
+    rileggi: 'Read the receipt again', riletta: 'Receipt read again: check the fields and confirm.',
   },
 };

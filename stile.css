@@ -237,3 +237,10 @@ select.filtro{width:auto}
   .spesa .destra{grid-column:2; text-align:left}
   .spesa .bottoni{justify-content:flex-start}
 }
+.iva-righe{border:1px solid var(--line); border-radius:8px; padding:8px 10px; background:var(--surface-2)}
+.iva-testa{display:flex; justify-content:space-between; align-items:center; gap:8px; font-size:12.5px; color:var(--muted)}
+.tab-iva{margin-top:6px}
+.tab-iva th{font-size:11px; padding:4px 6px}
+.tab-iva td{padding:3px 6px; border:0}
+.tab-iva input{width:100%; font:inherit; font-size:13.5px; padding:6px 8px; border:1px solid var(--line); border-radius:6px;
+  background:var(--surface); color:var(--ink); text-align:right}

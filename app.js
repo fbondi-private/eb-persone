@@ -1000,6 +1000,12 @@
   const casuale = () => Array.from(crypto.getRandomValues(new Uint8Array(4)), b => b.toString(16).padStart(2, '0')).join('');
   let elencoNote = [];
   let socSpese = null;
+  // l'ultima società scelta per le note spese resta nel browser (solo comodità: se manca si usa la propria)
+  const chiaveSoc = () => 'eb-hr-societa-spese-' + (profilo.persona ? profilo.persona.id : '');
+  const leggiSoc = () => { try { return localStorage.getItem(chiaveSoc()); } catch (e) { return null; } };
+  const ricordaSoc = v => { try { localStorage.setItem(chiaveSoc(), v); } catch (e) { /* solo comodità */ } };
+  const ivaTesto = (righe, valuta) => (righe || []).map(r =>
+    `${r.aliquota != null ? num(r.aliquota) + '%' : '?'}: ${r.imposta != null ? soldi(r.imposta, valuta) : '–'}`).join(' · ');
   let noteDaApprovare = 0;
 
   // funzione sul server (Edge Function): l'errore arriva come { errore: '...' }
@@ -1061,7 +1067,8 @@
     if (l.leggibile) {
       Object.assign(dati, { data: l.data, categoria: l.categoria, descrizione: l.descrizione, esercente: l.esercente,
         paese: l.paese, importo: l.totale, valuta: l.valuta || nota.valuta, iva: l.iva,
-        pagato_con: l.pagamento === 'contanti' ? 'contanti' : l.pagamento === 'carta' ? 'carta_personale' : null });
+        pagato_con: l.pagamento === 'contanti' ? 'contanti' : l.pagamento === 'carta' ? 'carta_personale' : null,
+        iva_righe: l.righe_iva && l.righe_iva.length ? l.righe_iva : null });
       if (dati.valuta !== nota.valuta) {
         const c = await cambioBce(l.data, dati.valuta, nota.valuta);
         if (c) { dati.cambio = c.cambio; dati.cambio_fonte = c.fonte; }
@@ -1099,7 +1106,12 @@
         try {
           const r = await funzione('leggi_ricevuta', { azione: 'leggi', percorso });
           await applicaLettura(sid, nota, r.letta);
-          esito(r.letta.leggibile ? T.letta_ok : T.letta_no, r.letta.leggibile ? 'ok' : 'attenzione');
+          const l = r.letta;
+          const simili = l.leggibile && l.data && l.totale != null
+            ? await rpc('spese_doppie', { impronta: null, data: l.data, importo: l.totale, valuta: l.valuta || nota.valuta, escludi: sid })
+            : [];
+          if (simili.length) esito(T.forse_doppia(simili[0].numero), 'attenzione');
+          else esito(l.leggibile ? T.letta_ok : T.letta_no, l.leggibile ? 'ok' : 'attenzione');
         } catch (e) {
           esito(e.message === 'lettura_non_configurata' ? T.lettura_spenta : T.letta_no, 'attenzione');
         }
@@ -1190,7 +1202,10 @@
     const [note, ammesse, veicoli] = await Promise.all([rpc('note_elenco', { solo: 'mie' }), rpc('note_societa'), rpc('veicoli_elenco')]);
     elencoNote = note;
     if (!ammesse.length) { main.replaceChildren(el('p', { class: 'vuoto' }, T.motivo_non_autorizzato)); return; }
-    if (!ammesse.includes(socSpese)) socSpese = ammesse.includes(profilo.persona.societa) ? profilo.persona.societa : ammesse[0];
+    if (!ammesse.includes(socSpese)) {
+      const ricordata = leggiSoc();
+      socSpese = ammesse.includes(ricordata) ? ricordata : ammesse.includes(profilo.persona.societa) ? profilo.persona.societa : ammesse[0];
+    }
     const coda = el('div', { hidden: true });
     const dopo = id => mostraSezione().then(() => apriNota(id));
     const carica = f => caricaRicevute(f, socSpese, coda, dopo);
@@ -1220,7 +1235,7 @@
         el('div', {}, el('h1', {}, T.sez_spese), el('p', { class: 'spiega' }, T.spese_spiega)),
         el('div', { class: 'strumenti' },
           ammesse.length > 1 ? el('select', { class: 'filtro', 'aria-label': T.societa,
-            onchange: e => { socSpese = e.target.value; mostraSezione(); } },
+            onchange: e => { socSpese = e.target.value; ricordaSoc(socSpese); mostraSezione(); } },
             ammesse.map(s => el('option', { value: s, selected: s === socSpese }, nomeSocieta(s)))) : null)),
       el('div', { class: 'card' }, zona,
         el('p', { class: 'spiega', style: 'text-align:center;margin:10px auto 0' },
@@ -1302,11 +1317,27 @@
 
   async function apriNota(id, opz) {
     opz = opz || {};
-    let n, veicoli = [];
+    let n, veicoli = [], ammesseNote = [];
     try {
       n = await rpc('nota_dettaglio', { nid: id });
-      if (n.modificabile) veicoli = await rpc('veicoli_elenco');
+      if (n.modificabile) [veicoli, ammesseNote] = await Promise.all([rpc('veicoli_elenco'), rpc('note_societa')]);
     } catch (e) { errore(e); return; }
+    // sposta una spesa nella bozza di un'altra società, con il cambio verso la sua valuta
+    const sposta = async (s, soc) => {
+      try {
+        const mie = await rpc('note_elenco', { solo: 'mie' });
+        const b = mie.find(x => x.stato === 'bozza' && x.societa === soc);
+        const valuta = b ? b.valuta : (VALUTA_SOCIETA[soc] || 'EUR');
+        const c = s.valuta && s.valuta !== valuta ? (await cambioBce(s.data, s.valuta, valuta)) || {} : {};
+        const titolo = `${nomeSocieta(soc)} · ${new Date().toLocaleDateString(loc(), { month: 'long', year: 'numeric' })}`;
+        const x = await rpc('spesa_sposta', { sid: s.id, soc, titolo, valuta, cambio: c.cambio || null, cambio_fonte: c.fonte || null });
+        socSpese = soc; ricordaSoc(soc);
+        avviso(T.spostata(nomeSocieta(soc)));
+        await contaDaDecidere();
+        await mostraSezione();
+        await apriNota(x.nota);
+      } catch (e) { errore(e); }
+    };
     const aggiorna = async o => {
       await contaDaDecidere();
       await mostraSezione();
@@ -1419,6 +1450,8 @@
               [s.ospiti_interni ? `${T.ospiti_interni}: ${s.ospiti_interni}` : null,
                s.ospiti_esterni ? `${T.ospiti_esterni}: ${s.ospiti_esterni}` : null,
                s.cliente ? `${T.cliente}: ${s.cliente}` : null].filter(Boolean).join(' · ')) : null,
+            s.iva_righe ? el('span', { class: 'sotto' }, `${T.iva_col} ${ivaTesto(s.iva_righe, s.valuta)}`)
+              : s.iva != null ? el('span', { class: 'sotto' }, `${T.iva_col} ${soldi(s.iva, s.valuta)}`) : null,
             el('div', {}, (s.avvisi || []).map(chipAvviso)),
             s.commento ? el('p', { class: 'commento' }, (s.da_correggere ? T.da_correggere_txt + ': ' : '') + s.commento) : null),
           el('div', { class: 'destra' },
@@ -1427,6 +1460,14 @@
             el('div', { class: 'bottoni' },
               n.modificabile ? el('button', { class: 'btn piccolo' + (s.confermata ? '' : ' primary'), type: 'button',
                 onclick: () => apriNota(id, { spesa: s.id }) }, s.confermata ? T.modifica : T.controlla) : null,
+              n.modificabile && ammesseNote.length > 1 ? el('button', { class: 'btn piccolo', type: 'button', onclick: () => {
+                const altre = ammesseNote.filter(x => x !== n.societa_id);
+                const scelta = el('select', { class: 'filtro', 'aria-label': T.sposta_in },
+                  altre.map(x => el('option', { value: x }, nomeSocieta(x))));
+                riga.append(el('div', { class: 'azioni-modulo', style: 'grid-column:1 / -1;margin-top:4px' },
+                  el('span', { class: 'spiega', style: 'margin:0' }, T.sposta_in), scelta,
+                  el('button', { class: 'btn piccolo primary', type: 'button', onclick: () => sposta(s, scelta.value) }, T.sposta)));
+              } }, T.sposta) : null,
               n.modificabile ? conConferma(T.togli_spesa, T.conferma_togli_spesa, async () => {
                 try {
                   const ric = await rpc('spesa_togli', { sid: s.id });
@@ -1463,7 +1504,10 @@
   }
 
   function moduloSpesa(n, s, veicoli, dopo, chiudi) {
-    const l = s.letta || null;
+    let l = s.letta || null, lettaNuova = null;
+    // IVA per aliquota: una riga per aliquota (imponibile e imposta); l'IVA totale ne è la somma
+    let righe = (s.iva_righe || []).map(r => Object.assign({}, r));
+    const boxIva = el('div', { class: 'iva-righe largo' });
     const f = {
       data: el('input', { type: 'date', value: s.data || '', required: true, max: oggi() }),
       categoria: el('select', { required: true }, el('option', { value: '' }, '–'),
@@ -1498,8 +1542,13 @@
     const avvisi = el('div', { class: 'largo' });
     const msg = el('p', { class: 'msg', role: 'status' });
     const veicolo = () => veicoli.find(v => v.id === f.veicolo.value);
+    const piene = () => righe.filter(r => r.aliquota != null || r.imponibile != null || r.imposta != null);
     const aggiorna = () => {
       const cat = f.categoria.value, km = cat === 'chilometri';
+      boxIva.hidden = km;
+      const conImposta = piene().filter(r => r.imposta != null);
+      f.iva.readOnly = conImposta.length > 0;
+      if (conImposta.length) f.iva.value = Math.round(conImposta.reduce((t, r) => t + Number(r.imposta), 0) * 100) / 100;
       normali.forEach(c => { c.hidden = km; });
       chilometri.forEach(c => { c.hidden = !km; });
       cOspiti.forEach(c => { c.hidden = cat !== 'ristorante'; });
@@ -1526,13 +1575,19 @@
         a.push(['', T.diversa_spiega(soldi(l.totale, l.valuta || n.valuta))]);
       }
       if (l && l.leggibile && l.data && f.data.value && f.data.value !== l.data) a.push(['', T.diversa_spiega(data(l.data))]);
+      const complete = piene();
+      if (!km && complete.length && complete.every(r => r.imponibile != null && r.imposta != null) && f.importo.value !== '') {
+        const somma = Math.round(complete.reduce((t, r) => t + Number(r.imponibile) + Number(r.imposta), 0) * 100) / 100;
+        if (Math.abs(somma - Number(f.importo.value)) > 0.02) a.push(['neg', T.iva_non_quadra_spiega(soldi(somma, f.valuta.value || n.valuta))]);
+      }
       avvisi.replaceChildren(...a.map(([c, t]) => el('p', { class: 'avviso-riga ' + c }, t)));
     };
     const chiediCambio = async () => {
       const val = (f.valuta.value || '').toUpperCase();
       if (!/^[A-Z]{3}$/.test(val) || val === n.valuta || f.categoria.value === 'chilometri') { aggiorna(); return; }
       const c = await cambioBce(f.data.value, val, n.valuta);
-      if (c && c.cambio) { f.cambio.value = c.cambio; fonte = c.fonte; }
+      // se la BCE non risponde, il cambio va scritto a mano: mai lasciare quello di un'altra valuta
+      if (c && c.cambio) { f.cambio.value = c.cambio; fonte = c.fonte; } else { f.cambio.value = ''; fonte = null; }
       aggiorna();
     };
     Object.values(f).forEach(x => x.addEventListener('input', aggiorna));
@@ -1540,12 +1595,57 @@
     f.valuta.addEventListener('change', chiediCambio);
     f.data.addEventListener('change', () => { if (!cCambio.hidden) chiediCambio(); });
     f.cambio.addEventListener('input', () => { fonte = null; });
+    // righe IVA: si aggiungono, si correggono, si tolgono
+    const casella = (r, k) => {
+      const i = el('input', { type: 'number', step: '0.01', value: r[k] ?? '', 'aria-label': T['iva_' + k] });
+      i.addEventListener('input', () => { r[k] = i.value === '' ? null : Number(i.value); aggiorna(); });
+      return i;
+    };
+    const disegnaIva = () => {
+      boxIva.replaceChildren(
+        el('div', { class: 'iva-testa' }, el('span', {}, T.iva_per_aliquota),
+          el('button', { class: 'btn piccolo', type: 'button',
+            onclick: () => { righe.push({ aliquota: null, imponibile: null, imposta: null }); disegnaIva(); aggiorna(); } }, T.aggiungi_aliquota)),
+        righe.length ? el('table', { class: 'tab-iva' },
+          el('thead', {}, el('tr', {}, el('th', {}, T.iva_aliquota), el('th', {}, T.iva_imponibile), el('th', {}, T.iva_imposta), el('th', {}, ''))),
+          el('tbody', {}, righe.map((r, i) => el('tr', {},
+            el('td', {}, casella(r, 'aliquota')), el('td', {}, casella(r, 'imponibile')), el('td', {}, casella(r, 'imposta')),
+            el('td', {}, el('button', { class: 'btn piccolo', type: 'button', 'aria-label': T.togli,
+              onclick: () => { righe.splice(i, 1); disegnaIva(); aggiorna(); } }, '×')))))) : null);
+    };
     // la lettura automatica: quello che ha letto, e i dubbi
-    const letto = l ? el('div', { class: 'letto largo' },
-      el('strong', {}, l.leggibile ? T.letto : T.non_letto),
-      l.leggibile ? ' ' + [data(l.data), l.esercente, l.totale != null ? soldi(l.totale, l.valuta || n.valuta) : null]
-        .filter(Boolean).join(' · ') : null,
-      l.dubbi ? el('span', { class: 'sotto attenzione' }, `${T.dubbi}: ${l.dubbi}`) : null) : null;
+    const letto = el('div', { class: 'letto largo' });
+    const disegnaLetto = () => {
+      letto.hidden = !l;
+      if (!l) return;
+      letto.replaceChildren(...[el('strong', {}, l.leggibile ? T.letto : T.non_letto),
+        l.leggibile ? ' ' + [data(l.data), l.esercente, l.totale != null ? soldi(l.totale, l.valuta || n.valuta) : null,
+          l.righe_iva && l.righe_iva.length ? `${T.iva_col} ${ivaTesto(l.righe_iva, l.valuta || n.valuta)}` : null]
+          .filter(Boolean).join(' · ') : null,
+        l.dubbi ? el('span', { class: 'sotto attenzione' }, `${T.dubbi}: ${l.dubbi}`) : null].filter(Boolean));
+    };
+    // rileggere la ricevuta (dopo un miglioramento della lettura, o se la prima volta è andata male)
+    const rileggi = s.ricevuta ? el('button', { class: 'btn', type: 'button', onclick: async () => {
+      rileggi.disabled = true; msg.textContent = T.leggo; msg.className = 'msg';
+      try {
+        const r = await funzione('leggi_ricevuta', { azione: 'leggi', percorso: s.ricevuta });
+        l = lettaNuova = r.letta;
+        if (l.leggibile) {
+          const metti = (campo_, v) => { if (v != null && v !== '') campo_.value = v; };
+          metti(f.data, l.data); metti(f.categoria, l.categoria); metti(f.descrizione, l.descrizione);
+          metti(f.esercente, l.esercente); metti(f.paese, l.paese); metti(f.importo, l.totale); metti(f.valuta, l.valuta);
+          if (l.pagamento === 'contanti') f.pagato.value = 'contanti';
+          else if (l.pagamento === 'carta' && f.pagato.value !== 'carta_aziendale') f.pagato.value = 'carta_personale';
+          righe = (l.righe_iva || []).map(x => Object.assign({}, x));
+          if (!righe.length) f.iva.value = l.iva ?? '';
+          disegnaIva();
+        }
+        disegnaLetto();
+        await chiediCambio();
+        msg.textContent = l.leggibile ? T.riletta : T.letta_no; msg.className = 'msg ' + (l.leggibile ? 'ok' : 'err');
+      } catch (x) { msg.textContent = messaggioErrore(x); msg.className = 'msg err'; }
+      finally { rileggi.disabled = false; }
+    } }, T.rileggi) : null;
     const anteprima = el('div', { class: 'anteprima-box' });
     if (s.ricevuta) {
       if (/\.pdf$/i.test(s.ricevuta)) {
@@ -1568,7 +1668,9 @@
       else Object.assign(dati, { esercente: f.esercente.value, paese: f.paese.value, importo: f.importo.value, valuta: val,
         cambio: val !== n.valuta ? f.cambio.value : null, cambio_fonte: fonte, iva: f.iva.value, pagato_con: f.pagato.value,
         ospiti_interni: f.categoria.value === 'ristorante' ? f.interni.value : null,
-        ospiti_esterni: f.categoria.value === 'ristorante' ? f.esterni.value : null });
+        ospiti_esterni: f.categoria.value === 'ristorante' ? f.esterni.value : null,
+        iva_righe: piene().length ? piene() : null });
+      if (lettaNuova) dati.letta = lettaNuova;
       if (!km && (!dati.importo || !dati.pagato_con)) { msg.textContent = T.err_spesa_incompleta; msg.className = 'msg err'; return; }
       invia.disabled = true; msg.textContent = T.verifico; msg.className = 'msg';
       try {
@@ -1584,13 +1686,15 @@
         el('div', { class: 'modulo', style: 'margin-top:8px' },
           letto, campo(T.data_spesa, f.data), campo(T.categoria, f.categoria),
           campo(T.motivo, f.descrizione, null, 'largo'),
-          ...normali, ...chilometri, ...cOspiti, campo(T.cliente, f.cliente),
+          ...normali, boxIva, ...chilometri, ...cOspiti, campo(T.cliente, f.cliente),
           risultato, avvisi),
         anteprima),
       el('datalist', { id: 'lista-paesi' }, PAESI.map(p => el('option', { value: p }))),
       el('datalist', { id: 'lista-valute' }, VALUTE.map(v => el('option', { value: v }))),
-      el('div', { class: 'azioni-modulo' }, invia,
+      el('div', { class: 'azioni-modulo' }, invia, rileggi,
         el('button', { class: 'btn', type: 'button', onclick: chiudi }, T.annulla), msg));
+    disegnaIva();
+    disegnaLetto();
     aggiorna();
     if (!cCambio.hidden && !f.cambio.value) chiediCambio();
     return form;
@@ -1600,14 +1704,17 @@
   function righeCsvSpese(spese, conPersona) {
     const n2 = v => (v == null || v === '' ? '' : (L === 'it' ? String(Number(v)).replace('.', ',') : String(Number(v))));
     const intest = [...(conPersona ? [T.cognome, T.nome, T.codice_fiscale + ' / ' + T.numero_avs, T.nota_col, T.approvata_il, T.rimborso] : []),
-      T.data_spesa, T.categoria, T.motivo, T.esercente, T.paese, T.importo, T.valuta, T.cambio_col, T.importo_nota, T.valuta_nota,
+      T.data_spesa, T.categoria, T.motivo, T.esercente, T.paese, T.importo, T.valuta, T.iva_col, T.iva_per_aliquota,
+      T.cambio_col, T.importo_nota, T.valuta_nota,
       T.rimborsabile, T.pagato_con, T.km, T.tariffa, T.partenza, T.arrivo, T.ospiti_interni, T.ospiti_esterni, T.cliente, T.avvisi];
     const righe = [intest];
     for (const s of spese) {
       righe.push([...(conPersona ? [s.cognome, s.nome, s.codice_fiscale || s.numero_avs || '', `${s.numero} ${s.titolo}`,
         s.approvata_il ? data(s.approvata_il) : '', T['modo_' + s.rimborso_modo] || ''] : []),
         data(s.data), L === 'it' ? (s.categoria_it || s.categoria) : (s.categoria_en || s.categoria), s.descrizione, s.esercente, s.paese,
-        n2(s.importo), s.valuta, n2(s.cambio), n2(s.importo_nota), s.valuta_nota, s.rimborsabile ? T.si : T.no,
+        n2(s.importo), s.valuta, n2(s.iva),
+        (s.iva_righe || []).map(r => `${n2(r.aliquota)}%: ${n2(r.imponibile)} + ${n2(r.imposta)}`).join('; '),
+        n2(s.cambio), n2(s.importo_nota), s.valuta_nota, s.rimborsabile ? T.si : T.no,
         s.pagato_con && s.km == null ? T['pag_' + s.pagato_con] : '', n2(s.km), n2(s.tariffa), s.partenza, s.arrivo, s.ospiti_interni,
         s.ospiti_esterni, s.cliente, (s.avvisi || []).map(a => T['avv_' + a] || a).join(', ')]);
     }
@@ -1625,7 +1732,7 @@
     const tot = n.spese.reduce((a, s) => a + Number(s.importo_nota || 0), 0);
     const rimb = n.spese.filter(s => s.rimborsabile).reduce((a, s) => a + Number(s.importo_nota || 0), 0);
     const righe = n.spese.map(s => `<tr><td>${esc(data(s.data))}</td><td>${esc(nomeCategoria(s.categoria))}</td>
-      <td>${esc(s.descrizione)}<br><small>${esc(s.categoria === 'chilometri' ? `${num(s.km)} ${s.unita || 'km'} · ${s.partenza} → ${s.arrivo}` : s.esercente || '')}</small></td>
+      <td>${esc(s.descrizione)}<br><small>${esc(s.categoria === 'chilometri' ? `${num(s.km)} ${s.unita || 'km'} · ${s.partenza} → ${s.arrivo}` : s.esercente || '')}</small>${s.iva_righe ? `<br><small>${esc(T.iva_col + ' ' + ivaTesto(s.iva_righe, s.valuta))}</small>` : ''}</td>
       <td>${esc(s.pagato_con && s.categoria !== 'chilometri' ? T['pag_' + s.pagato_con] : '')}</td>
       <td style="text-align:right">${esc(soldi(s.importo, s.valuta))}${s.valuta !== n.valuta ? `<br><small>${esc(soldi(s.importo_nota, n.valuta))}</small>` : ''}</td></tr>`).join('');
     w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${esc(T.nota_n(n.numero))}</title>
