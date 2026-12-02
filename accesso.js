@@ -171,6 +171,8 @@
     if (tsWidget !== null && window.turnstile) { tsGettone = null; turnstile.reset(tsWidget); }
   }
   const erroreControllo = err => !!err && (err.code === 'captcha_failed' || /captcha/i.test(err.message || ''));
+  // password troppo debole o presente negli elenchi di password rubate
+  const passwordDebole = err => !!err && (err.code === 'weak_password' || /weak|pwned|leaked/i.test(err.message || ''));
 
   async function esci() {
     try { await sb.auth.signOut(); } catch (e) {}
@@ -186,7 +188,10 @@
       options: captchaToken ? { captchaToken } : undefined });
     nuovoGettone();
     $('accPw').value = '';
-    if (error) { msg(erroreControllo(error) ? T.ts_errore : T.credenziali, 'err'); return; }
+    if (error) {
+      msg(erroreControllo(error) ? T.ts_errore : passwordDebole(error) ? T.password_debole_accesso : T.credenziali, 'err');
+      return;
+    }
     mostra('attesa');
     carica();
   });
@@ -210,7 +215,7 @@
     $('accPw1').value = ''; $('accPw2').value = '';
     const salvaPassword = async () => {
       const { error } = await sb.auth.updateUser({ password: p1 });
-      if (error) { msg(error.message, 'err'); mostra('nuova'); return; }
+      if (error) { msg(passwordDebole(error) ? T.password_debole : error.message, 'err'); mostra('nuova'); return; }
       mostra('attesa');
       carica();
     };
