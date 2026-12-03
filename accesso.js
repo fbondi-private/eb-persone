@@ -174,10 +174,42 @@
   // password troppo debole o presente negli elenchi di password rubate
   const passwordDebole = err => !!err && (err.code === 'weak_password' || /weak|pwned|leaked/i.test(err.message || ''));
 
+  // «Esci» chiude solo questo dispositivo: prima chiudeva tutte le sessioni dell'account (anche il
+  // telefono o l'altro computer, e il cockpit, che usa gli stessi account), e le pagine rimaste aperte
+  // altrove restavano a metà (vedi sotto)
   async function esci() {
-    try { await sb.auth.signOut(); } catch (e) {}
+    try { await sb.auth.signOut({ scope: 'local' }); } catch (e) {}
     location.replace(location.pathname);
   }
+
+  // Una sessione chiusa altrove (uscita da tutti i dispositivi, password cambiata, accesso tolto) qui
+  // resta valida per il database fino alla scadenza del codice, al massimo un'ora, ma la lettura delle
+  // ricevute la rifiuta. La si chiede al server all'apertura e ogni volta che si torna sulla pagina; se
+  // non c'è più si torna all'accesso con un messaggio. Senza rete non si fa nulla.
+  const SS_CHIUSA = 'eb-hr-sessione-chiusa';
+  const chiusa = e => !!e && (e.code === 'session_not_found' || e.code === 'user_not_found' ||
+    e.name === 'AuthSessionMissingError' || e.status === 401 || e.status === 403);
+  let inUscita = false;
+  async function sessioneChiusa() {
+    if (inUscita) return;
+    inUscita = true;
+    try { sessionStorage.setItem(SS_CHIUSA, '1'); } catch (e) {}
+    try { await sb.auth.signOut({ scope: 'local' }); } catch (e) {}
+    location.replace(location.pathname);
+  }
+  async function sessioneViva() {
+    let r;
+    try { r = await sb.auth.getUser(); } catch (e) { return true; }
+    if (r && chiusa(r.error)) { await sessioneChiusa(); return false; }
+    return true;
+  }
+  let ultimoControllo = 0;
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible' || document.body.classList.contains('bloccato')) return;
+    if (Date.now() - ultimoControllo < 30000) return;
+    ultimoControllo = Date.now();
+    sessioneViva();
+  });
 
   $('accForm').addEventListener('submit', async e => {
     e.preventDefault();
@@ -257,6 +289,8 @@
       traduciAccesso();
     },
     esci,
+    // la sessione è stata chiusa altrove: di nuovo all'accesso, con il motivo
+    sessioneChiusa,
     // la sessione c'è ma il database non la accetta più (es. codice scaduto)
     ricontrolla: () => { mostra('attesa'); carica(); },
     linguaScelta: () => { try { return !!localStorage.getItem(LS_LINGUA); } catch (e) { return false; } },
@@ -266,8 +300,15 @@
   document.addEventListener('DOMContentLoaded', async () => {
     if (codice) { mostra('nuova'); return; }
     const { data } = await sb.auth.getSession();
-    if (data && data.session) { mostra('attesa'); carica(); return; }
+    if (data && data.session) {
+      // sessione chiusa altrove: sessioneChiusa sta già ricaricando la pagina col motivo
+      if (!await sessioneViva()) return;
+      mostra('attesa'); carica(); return;
+    }
     mostra('login');
+    let fuori = false;
+    try { fuori = sessionStorage.getItem(SS_CHIUSA) === '1'; sessionStorage.removeItem(SS_CHIUSA); } catch (e) {}
     if (erroreLink) msg(T.link_scaduto, 'err');
+    else if (fuori) msg(T.sessione_chiusa, 'err');
   });
 })();

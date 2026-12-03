@@ -1267,6 +1267,8 @@
     if (error) {
       let m = error.message || 'errore';
       try { const j = await error.context.json(); if (j && j.errore) m = j.errore; } catch (e) { /* resta il messaggio */ }
+      // la sessione è stata chiusa altrove (il database la accetta ancora per poco, le funzioni no)
+      if (m === 'non_autenticato') A.sessioneChiusa();
       throw new Error(m);
     }
     return d;
@@ -1394,6 +1396,8 @@
           if (simili.length) esito(T.forse_doppia(simili[0].numero), 'attenzione');
           else esito(l.leggibile ? T.letta_ok : T.letta_no, l.leggibile ? 'ok' : 'attenzione');
         } catch (e) {
+          // sessione chiusa altrove: la ricevuta è caricata, si rilegge dopo il nuovo accesso
+          if (e.message === 'non_autenticato') { esito(T.letta_sessione, 'err'); return; }
           esito(e.message === 'lettura_non_configurata' ? T.lettura_spenta : T.letta_no, 'attenzione');
         }
       } catch (e) {
