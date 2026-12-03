@@ -1282,6 +1282,7 @@
     finally { setTimeout(() => URL.revokeObjectURL(url), 2000); }
   }
   async function preparaFile(f) {
+    if (f.pronta) return { blob: f, tipo: 'image/jpeg', est: 'jpg' };   // già ritagliata (controllaFoto)
     if (f.type === 'application/pdf' || /\.pdf$/i.test(f.name || '')) return { blob: f, tipo: 'application/pdf', est: 'pdf' };
     const img = await immagine(f);
     const w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
@@ -1433,6 +1434,180 @@
     avvia();
   }
 
+  // ---------------------------------------------- ritaglio delle foto
+  // Prima del caricamento le foto (JPEG, HEIC…; non i PDF né le schermate PNG) si
+  // ritagliano da sole sul bordo della ricevuta e si raddrizzano (ritaglio.js,
+  // tutto nel browser). Si vede il risultato: si possono correggere i bordi a
+  // mano, girare la ricevuta o tenere la foto intera. Restituisce i file da
+  // caricare (le foto ritagliate al posto delle originali), o null se si annulla.
+  const daRitagliare = f => (f.type ? /^image\/(jpe?g|heic|heif|webp)$/i.test(f.type) : /\.(jpe?g|heic|heif|webp)$/i.test(f.name || ''));
+  const intere = b => [[0, 0], [b.width, 0], [b.width, b.height], [0, b.height]];
+  // un quarto di giro in senso orario: l'angolo in basso a sinistra va in alto a sinistra
+  const gira = (q, n) => { for (let i = 0; i < n % 4; i++) q = [q[3], q[0], q[1], q[2]]; return q; };
+
+  function controllaFoto(files) {
+    if (!window.Ritaglio || !files.some(daRitagliare)) return Promise.resolve(files);
+    return new Promise(fine => {
+      let deciso = false, chiuso = false;
+      const voci = [];
+      const griglia = el('div', { class: 'ritagli' });
+      const corpo = el('div', {});
+      const carica = el('button', { class: 'btn primary', type: 'button', onclick: () => conferma() }, '');
+      const conta = () => { carica.textContent = T.rit_carica(files.length); };
+      const altra = telefono() ? el('button', { class: 'btn', type: 'button', onclick: () => apriFotocamera(f => aggiungi(f)) }, T.rit_altra) : null;
+      const vista = el('div', {}, el('p', { class: 'spiega', style: 'margin:0 0 12px' }, T.rit_spiega), griglia,
+        el('div', { class: 'azioni-modulo' }, carica, altra,
+          el('button', { class: 'btn', type: 'button', onclick: chiudiPannello }, T.annulla)));
+      metti(corpo, vista);
+      const pannello = el('div', { class: 'pannello', role: 'dialog', 'aria-modal': 'true', 'aria-label': T.rit_titolo },
+        el('div', { class: 'pannello-testa' }, el('h2', {}, T.rit_titolo),
+          el('button', { class: 'btn piccolo', type: 'button', onclick: chiudiPannello }, T.chiudi)),
+        corpo);
+      apriVelo(pannello, () => { chiuso = true; if (!deciso) fine(null); });
+
+      // la scheda di una foto: anteprima, cosa è successo, pulsanti
+      function mostra(v) {
+        const anteprima = el('div', { class: 'ritaglio-anteprima' });
+        let stato, azioni = [];
+        if (v.errore) stato = T.rit_non_si_apre;
+        else if (!v.base) stato = T.rit_cerco;
+        else {
+          const taglia = v.angoli && !v.intera;
+          try {
+            anteprima.append(taglia || v.giri ? Ritaglio.raddrizza(v.base, gira(taglia ? v.angoli : intere(v.base), v.giri), 600)
+              : Ritaglio.raddrizza(v.base, intere(v.base), 600));
+          } catch (e) { /* resta senza anteprima */ }
+          stato = v.intera ? T.rit_intera : v.manuale ? T.rit_a_mano : v.angoli ? T.rit_ritagliata : T.rit_non_trovata;
+          azioni = [
+            el('button', { class: 'btn piccolo', type: 'button', onclick: () => correggi(v) }, T.rit_correggi),
+            el('button', { class: 'btn piccolo', type: 'button', onclick: () => { v.giri = (v.giri + 1) % 4; mostra(v); } }, T.rit_ruota),
+            v.angoli ? el('button', { class: 'btn piccolo', type: 'button', onclick: () => { v.intera = !v.intera; mostra(v); } },
+              v.intera ? T.rit_ritaglia : T.rit_usa_intera) : null];
+        }
+        metti(v.scheda, anteprima, el('p', { class: 'sotto', style: 'margin:0' }, stato),
+          azioni.length ? el('div', { class: 'azioni-modulo', style: 'margin:0' }, azioni) : null);
+      }
+
+      async function aggiungi(nuovi) {
+        if (chiuso) return;
+        for (const f of nuovi) files.push(f);
+        conta();
+        const foto = nuovi.filter(daRitagliare).map(f => ({ f, base: null, angoli: null, intera: false, manuale: false, giri: 0,
+          scheda: el('div', { class: 'ritaglio-voce' }) }));
+        for (const v of foto) { voci.push(v); griglia.append(v.scheda); mostra(v); }
+        for (const v of foto) {
+          if (chiuso) return;
+          try {
+            const img = await immagine(v.f);
+            const w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
+            const k = Math.min(1, 1400 / Math.max(w, h));
+            const b = document.createElement('canvas');
+            b.width = Math.round(w * k); b.height = Math.round(h * k);
+            b.getContext('2d').drawImage(img, 0, 0, b.width, b.height);
+            if (img.close) img.close();
+            v.base = b;
+            v.angoli = Ritaglio.trova(b);
+          } catch (e) { v.errore = true; }
+          mostra(v);
+        }
+      }
+
+      // i bordi a mano: si trascinano i quattro angoli; durante il trascinamento una
+      // lente ingrandisce il punto sotto il dito
+      function correggi(v) {
+        const b = v.base;
+        const rientro = Math.round(Math.min(b.width, b.height) * 0.06);
+        let q = (v.angoli || [[rientro, rientro], [b.width - rientro, rientro], [b.width - rientro, b.height - rientro],
+          [rientro, b.height - rientro]]).map(p => p.slice());
+        const tela = el('canvas', { class: 'ritaglio-tela', 'aria-label': T.rit_trascina });
+        tela.width = b.width; tela.height = b.height;
+        const x = tela.getContext('2d');
+        let presa = -1;
+        const scala = () => tela.width / (tela.getBoundingClientRect().width || tela.width);
+        const disegna = () => {
+          const r = scala();
+          x.drawImage(b, 0, 0);
+          x.beginPath(); x.rect(0, 0, tela.width, tela.height);
+          x.moveTo(q[0][0], q[0][1]); for (const p of q.slice(1)) x.lineTo(p[0], p[1]); x.closePath();
+          x.fillStyle = 'rgba(0,0,0,.45)'; x.fill('evenodd');
+          x.beginPath(); x.moveTo(q[0][0], q[0][1]); for (const p of q.slice(1)) x.lineTo(p[0], p[1]); x.closePath();
+          x.lineWidth = 2 * r; x.strokeStyle = '#3b82f6'; x.stroke();
+          q.forEach((p, i) => {
+            x.beginPath(); x.arc(p[0], p[1], (i === presa ? 14 : 11) * r, 0, 2 * Math.PI);
+            x.fillStyle = 'rgba(255,255,255,.9)'; x.fill(); x.lineWidth = 3 * r; x.strokeStyle = '#3b82f6'; x.stroke();
+          });
+          if (presa >= 0) {
+            const p = q[presa], R_ = 60 * r, z = 3;
+            const cx = p[0] < tela.width / 2 ? tela.width - R_ - 10 * r : R_ + 10 * r, cy = R_ + 10 * r;
+            x.save(); x.beginPath(); x.arc(cx, cy, R_, 0, 2 * Math.PI); x.clip();
+            x.drawImage(b, p[0] - R_ / z, p[1] - R_ / z, 2 * R_ / z, 2 * R_ / z, cx - R_, cy - R_, 2 * R_, 2 * R_);
+            x.restore();
+            x.beginPath(); x.arc(cx, cy, R_, 0, 2 * Math.PI); x.lineWidth = 2 * r; x.strokeStyle = '#fff'; x.stroke();
+            x.beginPath(); x.moveTo(cx - 10 * r, cy); x.lineTo(cx + 10 * r, cy); x.moveTo(cx, cy - 10 * r); x.lineTo(cx, cy + 10 * r);
+            x.strokeStyle = '#3b82f6'; x.stroke();
+          }
+        };
+        const punto = e => { const r = tela.getBoundingClientRect();
+          return [(e.clientX - r.left) * tela.width / r.width, (e.clientY - r.top) * tela.height / r.height]; };
+        tela.addEventListener('pointerdown', e => {
+          const p = punto(e);
+          let k = -1, d = 30 * scala();
+          q.forEach((c, i) => { const di = Math.hypot(c[0] - p[0], c[1] - p[1]); if (di < d) { d = di; k = i; } });
+          if (k < 0) return;
+          presa = k; tela.setPointerCapture(e.pointerId); e.preventDefault(); disegna();
+        });
+        tela.addEventListener('pointermove', e => {
+          if (presa < 0) return;
+          const p = punto(e);
+          q[presa] = [Math.min(tela.width, Math.max(0, p[0])), Math.min(tela.height, Math.max(0, p[1]))];
+          disegna();
+        });
+        const lascia = () => { if (presa >= 0) { presa = -1; disegna(); } };
+        tela.addEventListener('pointerup', lascia);
+        tela.addEventListener('pointercancel', lascia);
+        const torna = () => { metti(corpo, vista); mostra(v); };
+        metti(corpo, el('p', { class: 'spiega', style: 'margin:0 0 10px' }, T.rit_trascina), tela,
+          el('div', { class: 'azioni-modulo' },
+            el('button', { class: 'btn primary', type: 'button', onclick: () => {
+              v.angoli = Ritaglio.ordina(q); v.intera = false; v.manuale = true; torna(); } }, T.rit_fatto),
+            el('button', { class: 'btn', type: 'button', onclick: () => { q = intere(b); disegna(); } }, T.rit_tutta),
+            el('button', { class: 'btn', type: 'button', onclick: torna }, T.annulla)));
+        requestAnimationFrame(disegna);
+      }
+
+      // le foto si ritagliano dall'originale (non dall'anteprima), lato lungo 2200 punti
+      async function conferma() {
+        carica.disabled = true;
+        carica.textContent = T.preparo;
+        const pronti = new Map();
+        for (const v of voci) {
+          const taglia = v.base && v.angoli && !v.intera;
+          if (v.errore || !v.base || (!taglia && !v.giri)) continue;   // si carica così com'è
+          try {
+            const img = await immagine(v.f);
+            const kx = v.base.width / (img.naturalWidth || img.width), ky = v.base.height / (img.naturalHeight || img.height);
+            const q = gira(taglia ? v.angoli : intere(v.base), v.giri).map(([a, c]) => [a / kx, c / ky]);
+            const c = Ritaglio.raddrizza(img, q, 2200);
+            if (img.close) img.close();
+            const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.85));
+            c.width = c.height = 0;
+            if (!blob) continue;
+            const nuovo = new File([blob], (v.f.name || T.foto).replace(/\.[^.]+$/, '') + '.jpg', { type: 'image/jpeg' });
+            nuovo.pronta = true;
+            pronti.set(v.f, nuovo);
+          } catch (e) { /* si carica la foto com'è */ }
+        }
+        deciso = true;
+        chiudiPannello();
+        fine(files.map(f => pronti.get(f) || f));
+      }
+
+      files = files.slice();
+      const prime = files.splice(0);
+      aggiungi(prime);
+    });
+  }
+
   // ------------------------------------------------------ le mie note
   function tabellaNote(note, ufficio) {
     const righe = note.map(n => el('tr', { class: 'cliccabile', onclick: () => apriNota(n.id) },
@@ -1464,7 +1639,11 @@
     elencoCommesse = await rpc('commesse_elenco');
     const commessaRicevute = selectCommessa('', T.nessuna_commessa);
     commessaRicevute.setAttribute('aria-label', T.commessa_per_ricevute);
-    const carica = f => caricaRicevute(f, socSpese, coda, dopo, commessaRicevute.value);
+    // le foto passano prima dal ritaglio (controllaFoto); i PDF e le schermate no
+    const carica = async f => {
+      const pronti = await controllaFoto(f);
+      if (pronti && pronti.length) caricaRicevute(pronti, socSpese, coda, dopo, commessaRicevute.value);
+    };
     const scegli = el('input', { type: 'file', accept: 'application/pdf,image/*', multiple: true, hidden: true,
       onchange: e => { const f = Array.from(e.target.files); e.target.value = ''; carica(f); } });
     const nuovaSpesa = async tipo => {
