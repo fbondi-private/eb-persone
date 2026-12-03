@@ -211,12 +211,14 @@ window.TESTI = {
 
     // note spese (migrazione 11)
     sez_spese: 'Le mie note spese', sez_note: 'Tutte le note spese',
-    spese_spiega: 'Carica scontrini e fatture: li leggiamo in automatico, tu controlli e confermi. Le spese vanno nella nota in bozza della società; quando hai finito la invii per l\'approvazione.',
+    spese_spiega: 'Carica scontrini e fatture: li leggiamo in automatico, tu controlli e confermi. Puoi tenere aperte più note per la stessa società (per esempio una per trasferta) e scegliere in quale vanno le ricevute; quando una nota è finita la invii per l\'approvazione.',
     aggiungi_ricevute: 'Aggiungi ricevute',
     trascina: 'Trascina qui scontrini, ricevute e fatture (PDF, JPG o PNG), anche molti insieme, oppure:',
     scegli_file: 'Scegli i file', scatta: 'Scatta una foto', rimborso_km: 'Rimborso chilometrico', senza_ricevuta: 'Spesa senza ricevuta',
-    vanno_in: t => `Le spese vanno nella bozza «${t}».`,
-    nuova_bozza: s => `Alla prima spesa si crea la nota in bozza per ${s}.`,
+    nuova_bozza: s => `Non hai note aperte per ${s}: alla prima spesa se ne crea una, oppure creala adesso con il titolo che vuoi.`,
+    nota_destinazione: 'Le ricevute vanno nella nota:', nuova_nota: 'Nuova nota', titolo_nuova_nota: 'Titolo della nuova nota',
+    crea_nota: 'Crea la nota', nota_creata: t => `Nota «${t}» creata: le ricevute ora vanno lì.`, note_aperte: 'Note aperte',
+    nuova_nota_in: s => `Nuova nota · ${s}`,
     mie_note: 'Elenco delle note', miei_veicoli: 'I miei veicoli (rimborso chilometrico)',
     preparo: 'preparo…', carico_file: 'carico…', leggo: 'leggo la ricevuta…', foto: 'foto',
     letta_ok: 'letta: controlla e conferma', letta_no: 'non letta: compila a mano',
@@ -308,7 +310,7 @@ window.TESTI = {
     err_spesa_incompleta: 'Completa data, categoria, motivo, importo, valuta e pagamento.', err_veicolo: 'Controlla i dati del veicolo.',
     // spostare una spesa, IVA per aliquota, rileggere (migrazioni 12 e 13)
     forse_doppia: n => `letta, ma c'è già una spesa con la stessa data e lo stesso importo (nota N° ${n}): controlla`,
-    sposta: 'Sposta', sposta_in: 'Sposta nella società', spostata: s => `Spesa spostata in ${s}.`,
+    sposta: 'Sposta', sposta_in: 'Sposta nella nota', spostata: t => `Spesa spostata nella nota «${t}».`,
     err_stessa_societa: 'La spesa è già in questa società.',
     iva_col: 'IVA', iva_per_aliquota: 'IVA per aliquota', aggiungi_aliquota: '+ aliquota',
     iva_aliquota: 'Aliquota %', iva_imponibile: 'Imponibile', iva_imposta: 'IVA',
@@ -548,12 +550,14 @@ window.TESTI = {
 
     // expenses (migration 11)
     sez_spese: 'My expenses', sez_note: 'All expense reports',
-    spese_spiega: 'Upload receipts and invoices: we read them automatically, you check and confirm. Expenses go into the company\'s draft report; when you are done, send it for approval.',
+    spese_spiega: 'Upload receipts and invoices: we read them automatically, you check and confirm. You can keep several reports open for the same company (for example one per trip) and choose which one the receipts go into; when a report is finished, send it for approval.',
     aggiungi_ricevute: 'Add receipts',
     trascina: 'Drop receipts and invoices here (PDF, JPG or PNG), several at once if you like, or:',
     scegli_file: 'Choose files', scatta: 'Take a photo', rimborso_km: 'Mileage', senza_ricevuta: 'Expense without receipt',
-    vanno_in: t => `Expenses go into the draft "${t}".`,
-    nuova_bozza: s => `The first expense creates a draft report for ${s}.`,
+    nuova_bozza: s => `You have no open reports for ${s}: the first expense creates one, or create it now with the title you want.`,
+    nota_destinazione: 'Receipts go into the report:', nuova_nota: 'New report', titolo_nuova_nota: 'Title of the new report',
+    crea_nota: 'Create report', nota_creata: t => `Report "${t}" created: receipts now go there.`, note_aperte: 'Open reports',
+    nuova_nota_in: s => `New report · ${s}`,
     mie_note: 'My expense reports', miei_veicoli: 'My vehicles (mileage)',
     preparo: 'preparing…', carico_file: 'uploading…', leggo: 'reading the receipt…', foto: 'photo',
     letta_ok: 'read: check and confirm', letta_no: 'not read: fill it in',
@@ -645,7 +649,7 @@ window.TESTI = {
     err_spesa_incompleta: 'Fill in date, category, purpose, amount, currency and payment.', err_veicolo: 'Check the vehicle details.',
     // moving an expense, VAT by rate, reading again (migrations 12 and 13)
     forse_doppia: n => `read, but an expense with the same date and amount already exists (report no. ${n}): check it`,
-    sposta: 'Move', sposta_in: 'Move to company', spostata: s => `Expense moved to ${s}.`,
+    sposta: 'Move', sposta_in: 'Move to report', spostata: t => `Expense moved to the report "${t}".`,
     err_stessa_societa: 'The expense is already in this company.',
     iva_col: 'VAT', iva_per_aliquota: 'VAT by rate', aggiungi_aliquota: '+ rate',
     iva_aliquota: 'Rate %', iva_imponibile: 'Net', iva_imposta: 'VAT',

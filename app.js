@@ -1299,14 +1299,28 @@
     return Array.from(new Uint8Array(h), b => b.toString(16).padStart(2, '0')).join('');
   }
 
-  // la bozza della società: quella aperta, o una nuova
-  async function bozzaPer(soc) {
-    const b = elencoNote.find(n => n.mia && n.stato === 'bozza' && n.societa === soc);
-    if (b) return b;
-    const titolo = `${nomeSocieta(soc)} · ${new Date().toLocaleDateString(loc(), { month: 'long', year: 'numeric' })}`;
-    const id = await rpc('nota_crea', { soc, titolo, valuta: VALUTA_SOCIETA[soc] || 'EUR' });
+  // Più note aperte per la stessa società (migrazione 23, chiesto da Franco il 3/12/2026):
+  // si sceglie in quale vanno le ricevute, o se ne crea una nuova con il titolo voluto.
+  const titoloNota = soc => `${nomeSocieta(soc)} · ${new Date().toLocaleDateString(loc(), { month: 'long', year: 'numeric' })}`;
+  const aperta = n => n.mia && (n.stato === 'bozza' || n.stato === 'da_correggere');
+  const etichettaNota = n => `${n.titolo || nomeSocieta(n.societa)} · ${T.nota_n(n.numero)}` + (n.stato === 'bozza' ? '' : ` (${T['nota_' + n.stato] || n.stato})`);
+  // la nota scelta per le ricevute resta nel browser, per società (solo comodità)
+  const chiaveNota = soc => `eb-hr-nota-spese-${profilo.persona ? profilo.persona.id : ''}-${soc}`;
+  const leggiNota = soc => { try { return localStorage.getItem(chiaveNota(soc)); } catch (e) { return null; } };
+  const ricordaNota = (soc, id) => { try { localStorage.setItem(chiaveNota(soc), id); } catch (e) { /* solo comodità */ } };
+  async function notaNuova(soc, titolo) {
+    const id = await rpc('nota_crea', { soc, titolo: (titolo || '').trim() || titoloNota(soc), valuta: VALUTA_SOCIETA[soc] || 'EUR' });
     elencoNote = await rpc('note_elenco', { solo: 'mie' });
-    return elencoNote.find(n => n.id === id) || { id, valuta: VALUTA_SOCIETA[soc] || 'EUR', societa: soc };
+    return elencoNote.find(n => n.id === id) || { id, valuta: VALUTA_SOCIETA[soc] || 'EUR', societa: soc, titolo: titolo || titoloNota(soc) };
+  }
+  // la nota per le ricevute: quella scelta (se è ancora aperta), altrimenti la bozza più recente, altrimenti una nuova
+  async function notaPer(soc, id) {
+    const aperte = elencoNote.filter(n => aperta(n) && n.societa === soc);
+    const n = aperte.find(x => x.id === (id || leggiNota(soc))) || aperte.find(x => x.stato === 'bozza');
+    if (n) return n;
+    const nuova = await notaNuova(soc);
+    ricordaNota(soc, nuova.id);
+    return nuova;
   }
 
   async function cambioBce(giorno, da, a) {
@@ -1331,14 +1345,14 @@
     await rpc('spesa_salva', { dati });
   }
 
-  // carica una o più ricevute nella bozza della società e le fa leggere
-  async function caricaRicevute(files, soc, box, dopo, commessa) {
+  // carica una o più ricevute nella nota data da «prendiNota» e le fa leggere
+  async function caricaRicevute(files, prendiNota, box, dopo, commessa) {
     if (!files.length) return;
     const lista = el('ul', { class: 'coda' });
     metti(box, lista);
     box.hidden = false;
     let nota;
-    try { nota = await bozzaPer(soc); } catch (e) { errore(e); return; }
+    try { nota = await prendiNota(); } catch (e) { errore(e); return; }
     for (const f of files) {
       const stato_ = el('span', { class: 'esito' }, T.preparo);
       lista.append(el('li', {}, el('span', { class: 'nome-file' }, f.name || T.foto), stato_));
@@ -1639,15 +1653,37 @@
     elencoCommesse = await rpc('commesse_elenco');
     const commessaRicevute = selectCommessa('', T.nessuna_commessa);
     commessaRicevute.setAttribute('aria-label', T.commessa_per_ricevute);
+    // in quale nota vanno le ricevute: una delle note aperte della società, o una nuova
+    const aperte = note.filter(n => aperta(n) && n.societa === socSpese);
+    const predefinita = aperte.find(n => n.id === leggiNota(socSpese)) || aperte.find(n => n.stato === 'bozza');
+    const sceltaNota = el('select', { class: 'filtro', 'aria-label': T.nota_destinazione,
+      onchange: e => ricordaNota(socSpese, e.target.value) },
+      aperte.map(n => el('option', { value: n.id, selected: !!predefinita && n.id === predefinita.id }, etichettaNota(n))));
+    const destinazione = () => notaPer(socSpese, sceltaNota.value);
+    const titoloNuova = el('input', { type: 'text', maxlength: '120', required: true, value: titoloNota(socSpese),
+      'aria-label': T.titolo_nuova_nota });
+    const formNuova = el('form', { class: 'azioni-modulo', hidden: true, style: 'justify-content:center;margin:10px 0 0',
+      onsubmit: async e => {
+        e.preventDefault();
+        try {
+          const n = await notaNuova(socSpese, titoloNuova.value);
+          ricordaNota(socSpese, n.id);
+          avviso(T.nota_creata(n.titolo));
+          await mostraSezione();
+        } catch (x) { errore(x); }
+      } },
+      el('label', { class: 'campo', style: 'flex:1;min-width:200px;max-width:360px;margin:0' }, titoloNuova),
+      el('button', { class: 'btn primary', type: 'submit' }, T.crea_nota),
+      el('button', { class: 'btn', type: 'button', onclick: () => { formNuova.hidden = true; } }, T.annulla));
     // le foto passano prima dal ritaglio (controllaFoto); i PDF e le schermate no
     const carica = async f => {
       const pronti = await controllaFoto(f);
-      if (pronti && pronti.length) caricaRicevute(pronti, socSpese, coda, dopo, commessaRicevute.value);
+      if (pronti && pronti.length) caricaRicevute(pronti, destinazione, coda, dopo, commessaRicevute.value);
     };
     const scegli = el('input', { type: 'file', accept: 'application/pdf,image/*', multiple: true, hidden: true,
       onchange: e => { const f = Array.from(e.target.files); e.target.value = ''; carica(f); } });
     const nuovaSpesa = async tipo => {
-      try { const n = await bozzaPer(socSpese); apriNota(n.id, { nuova: tipo, commessa: commessaRicevute.value || null }); } catch (e) { errore(e); }
+      try { const n = await destinazione(); apriNota(n.id, { nuova: tipo, commessa: commessaRicevute.value || null }); } catch (e) { errore(e); }
     };
     const zona = el('div', { class: 'zona-ricevute' },
       el('h2', {}, T.aggiungi_ricevute),
@@ -1664,7 +1700,6 @@
       e.preventDefault(); zona.classList.remove('sopra');
       carica(Array.from(e.dataTransfer.files || []));
     });
-    const bozza = note.find(n => n.stato === 'bozza' && n.societa === socSpese);
     metti(main, 
       el('div', { class: 'sezione-testa' },
         el('div', {}, el('h1', {}, T.sez_spese), el('p', { class: 'spiega' }, T.spese_spiega)),
@@ -1673,8 +1708,12 @@
             onchange: e => { socSpese = e.target.value; ricordaSoc(socSpese); mostraSezione(); } },
             ammesse.map(s => el('option', { value: s, selected: s === socSpese }, nomeSocieta(s)))) : null)),
       el('div', { class: 'card' }, zona,
-        el('p', { class: 'spiega', style: 'text-align:center;margin:10px auto 0' },
-          bozza ? T.vanno_in(bozza.titolo) : T.nuova_bozza(nomeSocieta(socSpese))),
+        el('div', { class: 'filtri', style: 'justify-content:center;margin:12px 0 0' },
+          el('span', { class: 'spiega', style: 'margin:0' }, aperte.length ? T.nota_destinazione : T.nuova_bozza(nomeSocieta(socSpese))),
+          aperte.length ? sceltaNota : null,
+          el('button', { class: 'btn piccolo', type: 'button', onclick: () => {
+            formNuova.hidden = false; titoloNuova.focus(); titoloNuova.select(); } }, T.nuova_nota)),
+        formNuova,
         elencoCommesse.some(c => c.attiva) ? el('div', { class: 'filtri', style: 'justify-content:center;margin:10px 0 0' },
           el('span', { class: 'spiega', style: 'margin:0' }, T.commessa_per_ricevute), commessaRicevute) : null,
         coda),
@@ -1762,21 +1801,29 @@
         rpc('colleghi_elenco').catch(() => [])]);
       if (n.modificabile || gestore()) elencoCommesse = await rpc('commesse_elenco');
     } catch (e) { errore(e); return; }
-    // sposta una spesa nella bozza di un'altra società, con il cambio verso la sua valuta
-    const sposta = async (s, soc) => {
+    // sposta una spesa in un'altra nota aperta (anche della stessa società) o in una nuova,
+    // con il cambio verso la valuta di quella nota (migrazione 23); si resta in questa nota
+    const sposta = async (s, dove) => {
       try {
-        const mie = await rpc('note_elenco', { solo: 'mie' });
-        const b = mie.find(x => x.stato === 'bozza' && x.societa === soc);
-        const valuta = b ? b.valuta : (VALUTA_SOCIETA[soc] || 'EUR');
+        const nuova = dove.startsWith('nuova:') ? dove.slice(6) : null;
+        let arrivo = nuova ? null : (await rpc('note_elenco', { solo: 'mie' })).find(x => x.id === dove);
+        if (!nuova && !arrivo) throw new Error('non_autorizzato');
+        // il cambio prima di creare la nota: se manca per una spesa confermata non resta una nota vuota
+        const valuta = arrivo ? arrivo.valuta : VALUTA_SOCIETA[nuova] || 'EUR';
         const c = s.valuta && s.valuta !== valuta ? (await cambioBce(s.data, s.valuta, valuta)) || {} : {};
-        const titolo = `${nomeSocieta(soc)} · ${new Date().toLocaleDateString(loc(), { month: 'long', year: 'numeric' })}`;
-        const x = await rpc('spesa_sposta', { sid: s.id, soc, titolo, valuta, cambio: c.cambio || null, cambio_fonte: c.fonte || null });
-        socSpese = soc; ricordaSoc(soc);
-        avviso(T.spostata(nomeSocieta(soc)));
-        await contaDaDecidere();
-        await mostraSezione();
-        await apriNota(x.nota);
+        if (s.confermata && s.valuta && s.valuta !== valuta && !(c.cambio > 0)) throw new Error('cambio_mancante');
+        if (nuova) arrivo = await notaNuova(nuova);
+        await rpc('spesa_sposta_in', { sid: s.id, nid: arrivo.id, cambio: c.cambio || null, cambio_fonte: c.fonte || null });
+        avviso(T.spostata(arrivo.titolo || nomeSocieta(arrivo.societa)));
+        await aggiorna();
       } catch (e) { errore(e); }
+    };
+    // ricevute aggiunte da qui vanno in questa nota: le foto passano dal ritaglio (che chiude
+    // questo pannello), poi la nota si riapre e mostra il caricamento
+    const caricaQui = async f => {
+      const pronti = await controllaFoto(f);
+      if (pronti && pronti.length) apriNota(id, { carica: pronti });
+      else if (!document.body.contains(pannello)) apriNota(id);
     };
     const aggiorna = async o => {
       await contaDaDecidere();
@@ -1801,8 +1848,13 @@
     const esegui = (fn, ok) => async () => {
       try { await fn(); if (ok) avviso(ok); await aggiorna(); } catch (e) { msg.textContent = messaggioErrore(e); msg.className = 'msg err'; }
     };
+    const codaNota = el('div', { hidden: true });
     if (n.modificabile) {
+      const scegliQui = el('input', { type: 'file', accept: 'application/pdf,image/*', multiple: true, hidden: true,
+        onchange: e => { const f = Array.from(e.target.files); e.target.value = ''; caricaQui(f); } });
       azioni.append(
+        el('button', { class: 'btn', type: 'button', onclick: () => scegliQui.click() }, T.aggiungi_ricevute), scegliQui,
+        el('button', { class: 'btn', type: 'button', onclick: () => apriFotocamera(caricaQui) }, T.scatta),
         el('button', { class: 'btn', type: 'button', onclick: () => apriNota(id, { nuova: 'manuale' }) }, T.aggiungi_spesa),
         el('button', { class: 'btn', type: 'button', onclick: () => apriNota(id, { nuova: 'chilometri' }) }, T.rimborso_km),
         el('button', { class: 'btn primary', type: 'button', disabled: !n.spese.length || daConfermare > 0,
@@ -1845,7 +1897,8 @@
         T.rimborsata_d(data(n.rimborsata_il), T['modo_' + n.rimborso_modo] || n.rimborso_modo, n.rimborso_nota || '')) : null,
       n.stato === 'approvata' && n.rimborso_modo ? el('p', { class: 'spiega' }, T.rimborso_previsto(T['modo_' + n.rimborso_modo])) : null,
       n.tornata_il ? el('p', { class: 'spiega' }, T.tornata_d(data(n.tornata_il), n.tornata_da_nome || '', n.tornata_motivo || '')) : null,
-      azioni, msg));
+      azioni, msg, codaNota));
+    if (opz.carica) caricaRicevute(opz.carica, async () => ({ id, valuta: n.valuta, societa: n.societa_id }), codaNota, () => aggiorna(), null);
 
     // --- chi approva
     if (n.puoi_decidere) {
@@ -1925,11 +1978,16 @@
                     onclick: esegui(() => rpc('spesa_commessa', { sid: s.id, cid: sc.value || null, rifatturabile: rf.checked }), T.salvato) },
                     T.salva_btn)));
               } }, T.commessa) : null,
-              n.modificabile && ammesseNote.length > 1 ? el('button', { class: 'btn piccolo', type: 'button', onclick: () => {
-                const altre = ammesseNote.filter(x => x !== n.societa_id);
+              n.modificabile ? el('button', { class: 'btn piccolo', type: 'button', onclick: async () => {
+                if (riga.querySelector('.sposta-riga')) return;
+                let mie;
+                try { mie = (await rpc('note_elenco', { solo: 'mie' })).filter(x => aperta(x) && x.id !== id); } catch (e) { errore(e); return; }
+                const piu = ammesseNote.length > 1;
                 const scelta = el('select', { class: 'filtro', 'aria-label': T.sposta_in },
-                  altre.map(x => el('option', { value: x }, nomeSocieta(x))));
-                riga.append(el('div', { class: 'azioni-modulo', style: 'grid-column:1 / -1;margin-top:4px' },
+                  mie.length ? el('optgroup', { label: T.note_aperte }, mie.map(x =>
+                    el('option', { value: x.id }, (piu && !(x.titolo || '').includes(nomeSocieta(x.societa)) ? nomeSocieta(x.societa) + ' · ' : '') + etichettaNota(x)))) : null,
+                  el('optgroup', { label: T.nuova_nota }, ammesseNote.map(x => el('option', { value: 'nuova:' + x }, T.nuova_nota_in(nomeSocieta(x))))));
+                riga.append(el('div', { class: 'azioni-modulo sposta-riga', style: 'grid-column:1 / -1;margin-top:4px' },
                   el('span', { class: 'spiega', style: 'margin:0' }, T.sposta_in), scelta,
                   el('button', { class: 'btn piccolo primary', type: 'button', onclick: () => sposta(s, scelta.value) }, T.sposta)));
               } }, T.sposta) : null,
