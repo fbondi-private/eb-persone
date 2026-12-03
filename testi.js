@@ -39,7 +39,9 @@ window.TESTI = {
 
     // sezioni
     sez_assenze: 'Le mie assenze', sez_documenti: 'I miei documenti', sez_ore: 'Le mie ore',
-    sez_richieste: 'Richieste', sez_persone: 'Persone', sez_archivio: 'Documenti',
+    sez_richieste: 'Richieste', sez_persone: 'Persone', sez_archivio: 'Archivio documenti',
+    area: 'Area', area_mio: 'Per me', area_gestione: 'Gestione', sezioni: 'Sezioni',
+    da_decidere_n: n => n === 1 ? '1 cosa da decidere' : `${n} cose da decidere`,
     sez_presenze: 'Presenze', sez_riepilogo: 'Riepilogo',
     altra_lingua: 'EN',
 
@@ -185,14 +187,14 @@ window.TESTI = {
     ferie_permessi: 'Ferie e permessi (ore)', altre_assenze: 'Altre assenze (ore)', ferie_residue: 'Ferie residue (giorni)', permessi_residui: 'Permessi residui (ore)',
 
     // note spese (migrazione 11)
-    sez_spese: 'Note spese', sez_note: 'Tutte le note spese',
+    sez_spese: 'Le mie note spese', sez_note: 'Tutte le note spese',
     spese_spiega: 'Carica scontrini e fatture: li leggiamo in automatico, tu controlli e confermi. Le spese vanno nella nota in bozza della società; quando hai finito la invii per l\'approvazione.',
     aggiungi_ricevute: 'Aggiungi ricevute',
     trascina: 'Trascina qui scontrini, ricevute e fatture (PDF, JPG o PNG), anche molti insieme, oppure:',
     scegli_file: 'Scegli i file', scatta: 'Scatta una foto', rimborso_km: 'Rimborso chilometrico', senza_ricevuta: 'Spesa senza ricevuta',
     vanno_in: t => `Le spese vanno nella bozza «${t}».`,
     nuova_bozza: s => `Alla prima spesa si crea la nota in bozza per ${s}.`,
-    mie_note: 'Le mie note spese', miei_veicoli: 'I miei veicoli (rimborso chilometrico)',
+    mie_note: 'Elenco delle note', miei_veicoli: 'I miei veicoli (rimborso chilometrico)',
     preparo: 'preparo…', carico_file: 'carico…', leggo: 'leggo la ricevuta…', foto: 'foto',
     letta_ok: 'letta: controlla e conferma', letta_no: 'non letta: compila a mano',
     lettura_spenta: 'caricata: la lettura automatica non è ancora attiva, compila a mano',
@@ -352,7 +354,9 @@ window.TESTI = {
     ts_errore: 'The security check failed: reload the page and try again.',
 
     sez_assenze: 'My time off', sez_documenti: 'My documents', sez_ore: 'My hours',
-    sez_richieste: 'Requests', sez_persone: 'People', sez_archivio: 'Documents',
+    sez_richieste: 'Requests', sez_persone: 'People', sez_archivio: 'Document archive',
+    area: 'Area', area_mio: 'My area', area_gestione: 'Management', sezioni: 'Sections',
+    da_decidere_n: n => n === 1 ? '1 item to decide' : `${n} items to decide`,
     sez_presenze: 'Attendance', sez_riepilogo: 'Summary',
     altra_lingua: 'IT',
 
@@ -488,7 +492,7 @@ window.TESTI = {
     ferie_permessi: 'Leave (hours)', altre_assenze: 'Other absence (hours)', ferie_residue: 'Leave left (days)', permessi_residui: 'Time off left (hours)',
 
     // expenses (migration 11)
-    sez_spese: 'Expenses', sez_note: 'All expense reports',
+    sez_spese: 'My expenses', sez_note: 'All expense reports',
     spese_spiega: 'Upload receipts and invoices: we read them automatically, you check and confirm. Expenses go into the company\'s draft report; when you are done, send it for approval.',
     aggiungi_ricevute: 'Add receipts',
     trascina: 'Drop receipts and invoices here (PDF, JPG or PNG), several at once if you like, or:',

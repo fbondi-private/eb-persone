@@ -253,27 +253,44 @@
   const nomeSocieta = id => (societa.find(s => s.id === id) || {}).nome || id || '–';
 
   // ------------------------------------------------------------- sezioni
+  // Ogni sezione sta in un'area: «mio» (le proprie pagine) o «gestione» (gestire gli altri). Chi le ha
+  // entrambe (ufficio personale e direzione che sono anche dipendenti) passa dall'una all'altra con
+  // l'interruttore in testata e vede solo le schede dell'area in cui si trova; chi ne ha una sola non vede
+  // l'interruttore (chiesto da Franco il 3/12/2026, proposta B).
   const SEZIONI = [
-    { id: 'assenze', t: 'sez_assenze', se: dipendente, vista: vistaAssenze },
-    { id: 'disponibilita', t: 'sez_disponibilita', se: collaboratore, vista: vistaDisponibilita },
-    { id: 'documenti', t: 'sez_documenti', se: () => dipendente() || collaboratore(), vista: vistaDocumenti },
-    { id: 'ore', t: 'sez_ore', se: dipendente, vista: vistaOre },
+    { id: 'assenze', area: 'mio', t: 'sez_assenze', se: dipendente, vista: vistaAssenze },
+    { id: 'disponibilita', area: 'mio', t: 'sez_disponibilita', se: collaboratore, vista: vistaDisponibilita },
+    { id: 'documenti', area: 'mio', t: 'sez_documenti', se: () => dipendente() || collaboratore(), vista: vistaDocumenti },
+    { id: 'ore', area: 'mio', t: 'sez_ore', se: dipendente, vista: vistaOre },
     // note spese: le proprie (dipendenti e direzione) e quelle di tutti (ufficio personale, consulente)
-    { id: 'spese', t: 'sez_spese', se: () => puoNoteSpese(), vista: vistaSpese },
-    { id: 'richieste', t: 'sez_richieste', se: () => gestore() || consulente(), vista: vistaRichieste },
-    { id: 'note', t: 'sez_note', se: () => gestore() || consulente(), vista: vistaNoteUfficio },
-    { id: 'commesse', t: 'sez_commesse', se: () => gestore() || ha('direzione'), vista: vistaCommesse },
-    { id: 'indisponibilita', t: 'sez_indisponibilita', se: gestore, vista: vistaIndisponibilita },
-    { id: 'persone', t: 'sez_persone', se: () => gestore() || consulente(), vista: vistaPersone },
-    { id: 'archivio', t: 'sez_archivio', se: () => gestore() || consulente(), vista: vistaArchivio },
-    { id: 'presenze', t: 'sez_presenze', se: () => gestore() || consulente(), vista: vistaPresenze },
-    { id: 'riepilogo', t: 'sez_riepilogo', se: () => ha('direzione'), vista: vistaRiepilogo },
+    { id: 'spese', area: 'mio', t: 'sez_spese', se: () => puoNoteSpese(), vista: vistaSpese },
+    { id: 'richieste', area: 'gestione', t: 'sez_richieste', se: () => gestore() || consulente(), vista: vistaRichieste },
+    { id: 'note', area: 'gestione', t: 'sez_note', se: () => gestore() || consulente(), vista: vistaNoteUfficio },
+    { id: 'commesse', area: 'gestione', t: 'sez_commesse', se: () => gestore() || ha('direzione'), vista: vistaCommesse },
+    { id: 'indisponibilita', area: 'gestione', t: 'sez_indisponibilita', se: gestore, vista: vistaIndisponibilita },
+    { id: 'persone', area: 'gestione', t: 'sez_persone', se: () => gestore() || consulente(), vista: vistaPersone },
+    { id: 'archivio', area: 'gestione', t: 'sez_archivio', se: () => gestore() || consulente(), vista: vistaArchivio },
+    { id: 'presenze', area: 'gestione', t: 'sez_presenze', se: () => gestore() || consulente(), vista: vistaPresenze },
+    { id: 'riepilogo', area: 'gestione', t: 'sez_riepilogo', se: () => ha('direzione'), vista: vistaRiepilogo },
   ];
   const visibili = () => SEZIONI.filter(s => s.se());
+  // l'ultima sezione aperta (in tutto e per area) resta nel browser: solo comodità, se manca si parte dalla prima
+  const chiaveUltima = area => 'eb-hr-ultima-' + (profilo.persona ? profilo.persona.id : 'x') + (area ? '-' + area : '');
+  const leggiUltima = area => { try { return localStorage.getItem(chiaveUltima(area)); } catch (e) { return null; } };
+  const ricordaUltima = s => {
+    try { localStorage.setItem(chiaveUltima(), s.id); localStorage.setItem(chiaveUltima(s.area), s.id); } catch (e) { /* comodità */ }
+  };
   function attuale() {
     const v = visibili();
-    const h = location.hash.slice(1);
+    const h = location.hash.slice(1) || leggiUltima();
     return v.find(s => s.id === h) || v[0];
+  }
+  // si passa all'altra area dove la si era lasciata (o alla sua prima sezione)
+  function vaiArea(area) {
+    const v = visibili().filter(s => s.area === area);
+    const u = leggiUltima(area);
+    const s = v.find(x => x.id === u) || v[0];
+    if (s) location.hash = s.id;
   }
 
   function disegnaTestata() {
@@ -289,7 +306,25 @@
     const nav = $('schede');
     metti(nav, );
     const att = attuale();
-    for (const s of visibili()) {
+    if (att) ricordaUltima(att);
+    // interruttore «Per me / Gestione»: solo per chi ha sezioni in tutte e due le aree
+    const sw = $('aree');
+    const aree = [...new Set(visibili().map(s => s.area))];
+    sw.hidden = aree.length < 2;
+    sw.setAttribute('aria-label', T.area);
+    if (aree.length > 1) {
+      const pendenti = gestore() ? daDecidere + noteDaApprovare : 0;
+      metti(sw, ['mio', 'gestione'].map(a => {
+        const b = el('button', { class: 'area-btn', type: 'button', 'aria-pressed': String(att && att.area === a),
+          onclick: () => { if (!att || att.area !== a) vaiArea(a); } }, T['area_' + a]);
+        if (a === 'gestione' && pendenti > 0) {
+          b.append(el('span', { class: 'conta', title: T.da_decidere_n(pendenti) }, pendenti));
+        }
+        return b;
+      }));
+    } else metti(sw, );
+    nav.setAttribute('aria-label', aree.length > 1 && att ? T['area_' + att.area] : T.sezioni);
+    for (const s of visibili().filter(x => !att || aree.length < 2 || x.area === att.area)) {
       const b = el('button', { class: 'scheda-btn', type: 'button', 'aria-current': s === att ? 'page' : null,
         onclick: () => { location.hash = s.id; } }, T[s.t]);
       if (s.id === 'richieste' && daDecidere > 0 && gestore()) b.append(el('span', { class: 'conta' }, daDecidere));
