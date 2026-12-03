@@ -1662,17 +1662,26 @@
     const destinazione = () => notaPer(socSpese, sceltaNota.value);
     const titoloNuova = el('input', { type: 'text', maxlength: '120', required: true, value: titoloNota(socSpese),
       'aria-label': T.titolo_nuova_nota });
-    const formNuova = el('form', { class: 'azioni-modulo', hidden: true, style: 'justify-content:center;margin:10px 0 0',
+    // la società della nota nuova (con la sua valuta): di partenza quella scelta in alto; il titolo
+    // proposto segue la società finché non lo si cambia a mano
+    const socNuova = el('select', { 'aria-label': T.societa_nuova_nota, onchange: () => {
+      if (titoloNuova.value === titoloNuova.dataset.proposto) titoloNuova.value = titoloNuova.dataset.proposto = titoloNota(socNuova.value);
+    } }, ammesse.map(x => el('option', { value: x, selected: x === socSpese }, `${nomeSocieta(x)} · ${VALUTA_SOCIETA[x] || 'EUR'}`)));
+    titoloNuova.dataset.proposto = titoloNuova.value;
+    const formNuova = el('form', { class: 'azioni-modulo', hidden: true, style: 'justify-content:center;align-items:flex-end;margin:10px 0 0',
       onsubmit: async e => {
         e.preventDefault();
         try {
-          const n = await notaNuova(socSpese, titoloNuova.value);
-          ricordaNota(socSpese, n.id);
-          avviso(T.nota_creata(n.titolo));
+          const soc = ammesse.length > 1 ? socNuova.value : socSpese;
+          const n = await notaNuova(soc, titoloNuova.value);
+          // la pagina passa alla società della nota nuova, che diventa la nota delle ricevute
+          socSpese = soc; ricordaSoc(soc); ricordaNota(soc, n.id);
+          avviso(T.nota_creata(n.titolo || titoloNuova.value));
           await mostraSezione();
         } catch (x) { errore(x); }
       } },
-      el('label', { class: 'campo', style: 'flex:1;min-width:200px;max-width:360px;margin:0' }, titoloNuova),
+      ammesse.length > 1 ? el('label', { class: 'campo', style: 'flex:0 1 auto;margin:0' }, T.societa, socNuova) : null,
+      el('label', { class: 'campo', style: 'flex:1;min-width:200px;max-width:360px;margin:0' }, T.titolo_campo, titoloNuova),
       el('button', { class: 'btn primary', type: 'submit' }, T.crea_nota),
       el('button', { class: 'btn', type: 'button', onclick: () => { formNuova.hidden = true; } }, T.annulla));
     // le foto passano prima dal ritaglio (controllaFoto); i PDF e le schermate no
@@ -1712,7 +1721,7 @@
           el('span', { class: 'spiega', style: 'margin:0' }, aperte.length ? T.nota_destinazione : T.nuova_bozza(nomeSocieta(socSpese))),
           aperte.length ? sceltaNota : null,
           el('button', { class: 'btn piccolo', type: 'button', onclick: () => {
-            formNuova.hidden = false; titoloNuova.focus(); titoloNuova.select(); } }, T.nuova_nota)),
+            formNuova.hidden = false; (ammesse.length > 1 ? socNuova : titoloNuova).focus(); } }, T.nuova_nota)),
         formNuova,
         elencoCommesse.some(c => c.attiva) ? el('div', { class: 'filtri', style: 'justify-content:center;margin:10px 0 0' },
           el('span', { class: 'spiega', style: 'margin:0' }, T.commessa_per_ricevute), commessaRicevute) : null,
