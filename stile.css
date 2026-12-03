@@ -156,6 +156,10 @@ tr.cliccabile{cursor:pointer} tr.cliccabile:hover td{background:var(--surface-2)
   background:var(--surface); border:1px solid var(--line); border-radius:7px; padding:8px 10px; width:100%}
 .campo textarea{min-height:64px; resize:vertical}
 .campo .aiuto{font-size:12px; color:var(--faint)}
+.campo .aiuto.errore{color:var(--neg)}
+.campo input.errato{border-color:var(--neg)}
+.btn.link{border:none; background:none; color:var(--accent); padding:2px 0; justify-self:start; display:inline-flex; width:auto}
+.btn.link:hover{text-decoration:underline}
 .spunta{flex-direction:row; align-items:center; gap:8px; color:var(--ink-2); font-size:13.5px}
 .spunta input{width:auto}
 .orario{display:grid; grid-template-columns:repeat(7, minmax(44px, 1fr)); gap:6px}

@@ -83,7 +83,10 @@
     if (/persone_numero_avs_check/.test(m)) return T.err_avs_non_valido;
     if (/persone_scadenza_contratto_check/.test(m)) return T.err_scadenza_prima;
     if (/persone_collaboratore_check/.test(m)) return T.err_collaboratore_societa;
-    if (/partita_iva_check/.test(m)) return T.err_partita_iva;
+    if (/partita_iva_check/.test(m)) return T.err_partita_iva_non_valida;
+    if (/persone_numero_avs_key/.test(m)) return T.err_avs_usato;
+    if (/persone_numero_ni_key/.test(m)) return T.err_ni_usato;
+    if (/persone_numero_ssn_key/.test(m)) return T.err_ssn_usato;
     if (/spese_check/.test(m)) return T.err_spesa_incompleta;
     if (/commesse_codice_check/.test(m)) return T.codice_aiuto;
     if (/commesse_codice_key/.test(m)) return T.err_codice_usato;
@@ -130,6 +133,106 @@
   }
   const campo = (etichetta, controllo, aiuto, classe) =>
     el('label', { class: 'campo ' + (classe || '') }, etichetta, controllo, aiuto ? el('span', { class: 'aiuto' }, aiuto) : null);
+
+  // ---------------------------------------------- identificativi fiscali
+  // Gli stessi controlli del database (migrazione 17), qui solo per avvisare
+  // subito: il database ricontrolla comunque. Ognuno restituisce il codice
+  // ripulito, '' se il campo è vuoto, null se il codice è sbagliato.
+  const ID = {
+    codice_fiscale(v) {
+      const x = v.replace(/\s/g, '').toUpperCase();
+      if (!x) return '';
+      if (!/^[A-Z]{6}[0-9LMNPQRSTUV]{2}[ABCDEHLMPRST][0-9LMNPQRSTUV]{2}[A-Z][0-9LMNPQRSTUV]{3}[A-Z]$/.test(x)) return null;
+      const dispari = [1, 0, 5, 7, 9, 13, 15, 17, 19, 21, 2, 4, 18, 20, 11, 3, 6, 8, 12, 14, 16, 10, 22, 25, 24, 23];
+      let s = 0;
+      for (let i = 0; i < 15; i++) {
+        const k = /[0-9]/.test(x[i]) ? Number(x[i]) : x.charCodeAt(i) - 65;
+        s += i % 2 === 0 ? dispari[k] : k;
+      }
+      return String.fromCharCode(65 + s % 26) === x[15] ? x : null;
+    },
+    numero_avs(v) {
+      if (!v.trim()) return '';
+      const d = v.replace(/[^0-9]/g, '');
+      if (d.length !== 13 || !d.startsWith('756')) return null;
+      let s = 0;
+      for (let i = 0; i < 12; i++) s += Number(d[i]) * (i % 2 === 0 ? 1 : 3);
+      if ((10 - s % 10) % 10 !== Number(d[12])) return null;
+      return `${d.slice(0, 3)}.${d.slice(3, 7)}.${d.slice(7, 11)}.${d.slice(11)}`;
+    },
+    numero_ni(v) {
+      const x = v.replace(/[\s-]/g, '').toUpperCase();
+      if (!x) return '';
+      return /^[A-CEGHJ-PR-TW-Z][A-CEGHJ-NPR-TW-Z][0-9]{6}[A-D]$/.test(x)
+        && !['BG', 'GB', 'KN', 'NK', 'NT', 'TN', 'ZZ'].includes(x.slice(0, 2)) ? x : null;
+    },
+    numero_ssn(v) {
+      if (!v.trim()) return '';
+      const d = v.replace(/[^0-9]/g, '');
+      if (d.length !== 9) return null;
+      const a = Number(d.slice(0, 3)), g = Number(d.slice(3, 5)), n = Number(d.slice(5));
+      const ok = a >= 900   // ITIN
+        ? (g >= 50 && g <= 65) || (g >= 70 && g <= 88) || (g >= 90 && g <= 92) || (g >= 94 && g <= 99)
+        : a !== 0 && a !== 666 && g !== 0 && n !== 0;
+      return ok ? `${d.slice(0, 3)}-${d.slice(3, 5)}-${d.slice(5)}` : null;
+    },
+    // partita IVA / VAT: riconosciuta dal formato, non dalla società
+    partita_iva(v) {
+      const x = v.replace(/[\s.\-/]/g, '').toUpperCase();
+      if (!x) return '';
+      let m;
+      if ((m = /^CHE([0-9]{9})(MWST|TVA|IVA|VAT)?$/.exec(x))) {   // Svizzera, modulo 11
+        const d = m[1], pesi = [5, 4, 3, 2, 7, 6, 5, 4];
+        let s = 0; for (let i = 0; i < 8; i++) s += Number(d[i]) * pesi[i];
+        let c = 11 - s % 11; if (c === 11) c = 0;
+        return c !== 10 && c === Number(d[8]) ? `CHE-${d.slice(0, 3)}.${d.slice(3, 6)}.${d.slice(6)}` : null;
+      }
+      if (/^(IT)?[0-9]{11}$/.test(x)) {                            // Italia
+        const d = x.slice(-11);
+        let s = 0;
+        for (let i = 0; i < 10; i++) { let p = Number(d[i]); if (i % 2 === 1) { p *= 2; if (p > 9) p -= 9; } s += p; }
+        return (10 - s % 10) % 10 === Number(d[10]) ? d : null;
+      }
+      if (/^GB([0-9]{9}|[0-9]{12})$/.test(x)) {                    // Regno Unito, modulo 97
+        const d = x.slice(2, 11);
+        let s = 0; for (let i = 0; i < 7; i++) s += Number(d[i]) * (8 - i);
+        s += Number(d.slice(7, 9));
+        return s % 97 === 0 || (s + 55) % 97 === 0 ? x : null;
+      }
+      if (/^GB(GD|HA)[0-9]{3}$/.test(x) || /^[0-9]{10}$/.test(x)) return x;   // enti pubblici UK, UTR
+      if (/^[0-9]{9}$/.test(x)) {                                   // Stati Uniti, EIN
+        return [0, 7, 8, 9, 17, 18, 19, 28, 29, 49, 69, 70, 78, 79, 89, 96, 97].includes(Number(x.slice(0, 2)))
+          ? null : `${x.slice(0, 2)}-${x.slice(2)}`;
+      }
+      if (/^(AT|BE|BG|CY|CZ|DE|DK|EE|EL|ES|FI|FR|HR|HU|IE|LT|LU|LV|MT|NL|PL|PT|RO|SE|SI|SK|XI)[0-9A-Z+*]{2,12}$/.test(x)) return x;
+      return v.replace(/\s/g, '').toUpperCase();                    // formato sconosciuto: com'è
+    },
+  };
+  // gli stessi messaggi degli errori del database
+  const ERR_ID = { codice_fiscale: 'err_cf_non_valido', numero_avs: 'err_avs_non_valido', numero_ni: 'err_ni_non_valido',
+                   numero_ssn: 'err_ssn_non_valido', partita_iva: 'err_partita_iva_non_valida' };
+  // il codice da mostrare accanto al nome (l'SSN solo con le ultime quattro cifre)
+  const ssnCoperto = s => (s ? '•••-••-' + s.slice(-4) : '');
+  const identificativo = p => p.codice_fiscale || p.numero_avs || p.numero_ni || ssnCoperto(p.numero_ssn);
+  // un campo con il controllo in diretta: all'uscita il codice si ripulisce o si segnala
+  function campoCodice(etichetta, input, chiave, originale, aiuto) {
+    const errore = el('span', { class: 'aiuto errore', role: 'alert', hidden: true });
+    const controlla = ripulisci => {
+      const v = input.value, ok = ID[chiave](v);
+      // un codice vecchio non cambiato non si ricontrolla (come nel database)
+      const sbagliato = ok === null && v.trim() !== (originale || '');
+      input.setCustomValidity(sbagliato ? T[ERR_ID[chiave]] : '');
+      errore.textContent = sbagliato ? T[ERR_ID[chiave]] : '';
+      errore.hidden = !sbagliato;
+      input.classList.toggle('errato', sbagliato);
+      if (ripulisci && ok) input.value = ok;
+    };
+    input.addEventListener('input', () => { if (!errore.hidden) controlla(false); });
+    input.addEventListener('change', () => controlla(true));
+    const c = campo(etichetta, input, aiuto);
+    c.append(errore);
+    return c;
+  }
   const tabella = (intest, righe, vuoto) => righe.length
     ? el('div', { class: 'tabella-box' }, el('table', {},
         el('thead', {}, el('tr', {}, intest.map(h => typeof h === 'string'
@@ -518,9 +621,11 @@
       onclick: () => apriScheda(p), onkeydown: e => { if (e.key === 'Enter') apriScheda(p); } },
       el('td', {}, el('strong', {}, `${p.cognome} ${p.nome}`),
         p.collaboratore ? el('span', { class: 'sotto' },
-            [p.qualifica, p.partita_iva ? `${T.partita_iva} ${p.partita_iva}` : null].filter(Boolean).join(' · ') || T.lavoro_autonomo)
-        : p.qualifica ? el('span', { class: 'sotto' }, p.qualifica)
-          : p.dipendente ? null : el('span', { class: 'sotto' }, p.ruoli.map(r => T['ruolo_' + r.ruolo]).join(', '))),
+            [p.qualifica, p.partita_iva ? `${T.partita_iva_breve} ${p.partita_iva}` : identificativo(p)]
+              .filter(Boolean).join(' · ') || T.lavoro_autonomo)
+        : p.dipendente ? ([p.qualifica, identificativo(p)].some(Boolean)
+            ? el('span', { class: 'sotto' }, [p.qualifica, identificativo(p)].filter(Boolean).join(' · ')) : null)
+          : el('span', { class: 'sotto' }, p.ruoli.map(r => T['ruolo_' + r.ruolo]).join(', '))),
       el('td', {}, nomeSocieta(p.societa)),
       el('td', {}, p.email),
       el('td', {}, p.collegato ? el('span', { class: 'stato approvata' }, T.collegato)
@@ -592,9 +697,13 @@
           T['rapporto_' + v]))),
       partita_iva: el('input', { type: 'text', value: p.partita_iva || '', maxlength: '30',
         autocapitalize: 'characters', disabled: !modifica }),
-      codice_fiscale: el('input', { type: 'text', value: p.codice_fiscale || '', maxlength: '16',
+      codice_fiscale: el('input', { type: 'text', value: p.codice_fiscale || '', maxlength: '20',
         autocapitalize: 'characters', disabled: !modifica }),
       numero_avs: el('input', { type: 'text', value: p.numero_avs || '', placeholder: '756.1234.5678.97', disabled: !modifica }),
+      numero_ni: el('input', { type: 'text', value: p.numero_ni || '', placeholder: 'AB123456C', maxlength: '13',
+        autocapitalize: 'characters', disabled: !modifica }),
+      numero_ssn: el('input', { type: 'text', value: p.numero_ssn || '', placeholder: '123-45-6789', maxlength: '11',
+        autocomplete: 'off', disabled: !modifica }),
       data_assunzione: el('input', { type: 'date', value: p.data_assunzione || '', disabled: !modifica }),
       data_cessazione: el('input', { type: 'date', value: p.data_cessazione || '', disabled: !modifica }),
       tipo_contratto: el('select', { disabled: !modifica }, el('option', { value: '' }, '–'),
@@ -607,11 +716,18 @@
     const ore = (p.ore_settimana || [8, 8, 8, 8, 8, 0, 0]).map((h, i) =>
       el('input', { type: 'number', min: '0', max: '24', step: '0.25', value: String(Number(h)),
         'aria-label': T.giorni_sett[i], disabled: !modifica }));
-    const cCf = campo(T.codice_fiscale, f.codice_fiscale);
-    const cAvs = campo(T.numero_avs, f.numero_avs);
-    const perSocieta = () => { const acc = f.rapporto.value === 'accesso';
-                               cCf.hidden = acc || (f.societa.value !== 'IT' && !f.codice_fiscale.value);
-                               cAvs.hidden = acc || (f.societa.value !== 'CH' && !f.numero_avs.value); };
+    // identificativo fiscale: si vede quello del paese della società (o quello già
+    // inserito); «altri codici» apre tutti, per chi è di un altro paese
+    const codici = [['codice_fiscale', 'IT'], ['numero_avs', 'CH'], ['numero_ni', 'UK'], ['numero_ssn', 'US']]
+      .map(([k, soc]) => ({ k, soc, c: campoCodice(T[k], f[k], k, p[k]) }));
+    let tuttiCodici = false;
+    const altriCodici = el('button', { class: 'btn piccolo link largo', type: 'button',
+      onclick: () => { tuttiCodici = true; perSocieta(); } }, T.altri_codici);
+    const perSocieta = () => {
+      const acc = f.rapporto.value === 'accesso';
+      for (const x of codici) x.c.hidden = acc || !(tuttiCodici || f.societa.value === x.soc || f[x.k].value.trim());
+      altriCodici.hidden = !modifica || acc || codici.every(x => !x.c.hidden);
+    };
     f.societa.addEventListener('change', perSocieta);
     // la scadenza si vede (ed è obbligatoria) solo per il tempo determinato di un dipendente
     const cScadenza = campo(T.scadenza_contratto, f.scadenza_contratto);
@@ -621,7 +737,7 @@
     // campi che dipendono dal rapporto: per il collaboratore esterno niente contratto da
     // dipendente, orario o ferie, e la nota che non c'è vincolo di subordinazione
     const cQualifica = campo(T.qualifica, f.qualifica);
-    const cPiva = campo(T.partita_iva, f.partita_iva);
+    const cPiva = campoCodice(T.partita_iva, f.partita_iva, 'partita_iva', p.partita_iva, T.partita_iva_aiuto);
     const cAss = campo(T.assunzione, f.data_assunzione);
     const cCess = campo(T.cessazione, f.data_cessazione);
     const cContratto = campo(T.contratto, f.tipo_contratto);
@@ -653,6 +769,7 @@
           dipendente: f.rapporto.value === 'dipendente', collaboratore: f.rapporto.value === 'collaboratore',
           partita_iva: f.rapporto.value === 'collaboratore' ? f.partita_iva.value : '',
           codice_fiscale: f.codice_fiscale.value, numero_avs: f.numero_avs.value,
+          numero_ni: f.numero_ni.value, numero_ssn: f.numero_ssn.value,
           data_assunzione: f.data_assunzione.value, data_cessazione: f.data_cessazione.value,
           tipo_contratto: f.rapporto.value === 'dipendente' ? f.tipo_contratto.value : '',
           scadenza_contratto: f.rapporto.value === 'dipendente' && f.tipo_contratto.value === 'determinato'
@@ -672,7 +789,7 @@
         campo(T.rapporto, f.rapporto, null, 'largo'), notaAutonomo,
         cQualifica,
         campo(T.societa, f.societa), cPiva,
-        cCf, cAvs, cAss,
+        ...codici.map(x => x.c), altriCodici, cAss,
         cContratto, cScadenza,
         cCess,
         el('label', { class: 'campo spunta' }, f.attivo, T.attivo),
@@ -928,7 +1045,7 @@
       mesePresenze = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`;
     }
     const pr = await rpc('prospetto_presenze', { soc: socPresenze, mese: mesePresenze });
-    const ident = r => r.codice_fiscale || r.numero_avs || '';
+    const ident = r => r.codice_fiscale || r.numero_avs || r.numero_ni || r.numero_ssn || '';
     const dettaglio = r => r.assenze.map(a => `${a.tipo} ${T.dal_al(data(a.dal), data(a.al))}` +
       (a.ore ? ` (${quantita(a.ore, 'ore')})` : a.mezza_giornata ? ` (${T.mezza.toLowerCase()})` : '') +
       (a.protocollo ? ` · ${a.protocollo}` : '')).join('; ');
@@ -936,13 +1053,14 @@
       ['ore_permessi', 'permessi'], ['ore_malattia', 'malattia'], ['ore_congedi', 'congedi'], ['ore_altre', 'altre'],
       ['ore_lavorate', 'lavorate']];
     const righe = pr.righe.map(r => el('tr', {},
-      el('td', {}, el('strong', {}, `${r.cognome} ${r.nome}`), el('span', { class: 'sotto' }, ident(r)),
+      el('td', {}, el('strong', {}, `${r.cognome} ${r.nome}`), el('span', { class: 'sotto' }, identificativo(r)),
         Number(r.in_attesa) ? el('span', { class: 'stato richiesta' }, T.in_attesa(Number(r.in_attesa))) : null),
       colonne.map(([, k]) => el('td', { class: 'num' }, num(r[k]))),
       el('td', {}, el('span', { class: 'sotto' }, dettaglio(r)))));
     const esporta = () => {
       const n = v => (v == null ? '' : (L === 'it' ? String(Number(v)).replace('.', ',') : String(Number(v))));
-      const csv = [[T.cognome, T.nome, socPresenze === 'CH' ? T.numero_avs : T.codice_fiscale,
+      const csv = [[T.cognome, T.nome,
+        { CH: T.numero_avs, UK: T.numero_ni, US: T.numero_ssn }[socPresenze] || T.codice_fiscale,
         ...colonne.map(([t]) => T[t]), T.dettaglio]];
       for (const r of pr.righe) csv.push([r.cognome, r.nome, ident(r), ...colonne.map(([, k]) => n(r[k])), dettaglio(r)]);
       scaricaCsv(`presenze-${socPresenze}-${mesePresenze.slice(0, 7)}.csv`, csv);
@@ -1785,14 +1903,15 @@
   // ------------------------------------------------- esportare e stampare
   function righeCsvSpese(spese, conPersona) {
     const n2 = v => (v == null || v === '' ? '' : (L === 'it' ? String(Number(v)).replace('.', ',') : String(Number(v))));
-    const intest = [...(conPersona ? [T.cognome, T.nome, T.codice_fiscale + ' / ' + T.numero_avs, T.nota_col, T.approvata_il, T.rimborso] : []),
+    const intest = [...(conPersona ? [T.cognome, T.nome, T.identificativo, T.nota_col, T.approvata_il, T.rimborso] : []),
       T.data_spesa, T.categoria, T.motivo, T.esercente, T.paese, T.importo, T.valuta, T.iva_col, T.iva_per_aliquota, T.importo_esente,
       T.cambio_col, T.importo_nota, T.valuta_nota,
       T.rimborsabile, T.pagato_con, T.km, T.tariffa, T.partenza, T.arrivo, T.ospiti_interni, T.ospiti_esterni, T.cliente, T.commessa,
       T.rifatturabile_lbl, T.avvisi];
     const righe = [intest];
     for (const s of spese) {
-      righe.push([...(conPersona ? [s.cognome, s.nome, s.codice_fiscale || s.numero_avs || '', `${s.numero} ${s.titolo}`,
+      righe.push([...(conPersona ? [s.cognome, s.nome, s.codice_fiscale || s.numero_avs || s.numero_ni || s.numero_ssn || '',
+        `${s.numero} ${s.titolo}`,
         s.approvata_il ? data(s.approvata_il) : '', T['modo_' + s.rimborso_modo] || ''] : []),
         data(s.data), L === 'it' ? (s.categoria_it || s.categoria) : (s.categoria_en || s.categoria), s.descrizione, s.esercente, s.paese,
         n2(s.importo), s.valuta, n2(s.iva),
