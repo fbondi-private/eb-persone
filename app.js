@@ -1329,11 +1329,24 @@
     catch (e) { return null; }
   }
 
+  // per i pasti, colazione, pranzo o cena dall'ora stampata sullo scontrino (5:00–10:59, 11:00–15:59,
+  // 18:00–4:59); senza ora, o tra le 16 e le 18 (un caffè, un aperitivo), resta la descrizione letta
+  function pastoDaOra(ora) {
+    const m = /^(\d{2}):(\d{2})$/.exec(ora || '');
+    if (!m) return null;
+    const min = +m[1] * 60 + +m[2];
+    if (min >= 300 && min < 660) return T.pasto_colazione;
+    if (min >= 660 && min < 960) return T.pasto_pranzo;
+    if (min >= 1080 || min < 300) return T.pasto_cena;
+    return null;
+  }
+  const descrizioneLetta = l => (l.categoria === 'ristorante' && pastoDaOra(l.ora)) || l.descrizione;
+
   // quello che ha letto Claude diventa una spesa ancora da confermare
   async function applicaLettura(sid, nota, l) {
     const dati = { id: sid, nota_id: nota.id, letta: l, confermata: false };
     if (l.leggibile) {
-      Object.assign(dati, { data: l.data, categoria: l.categoria, descrizione: l.descrizione, esercente: l.esercente,
+      Object.assign(dati, { data: l.data, categoria: l.categoria, descrizione: descrizioneLetta(l), esercente: l.esercente,
         paese: l.paese, importo: l.totale, valuta: l.valuta || nota.valuta, iva: l.iva,
         pagato_con: l.pagamento === 'contanti' ? 'contanti' : l.pagamento === 'carta' ? 'carta_personale' : null,
         iva_righe: l.righe_iva && l.righe_iva.length ? l.righe_iva : null, importo_esente: l.esente ?? null });
@@ -2212,7 +2225,7 @@
       letto.hidden = !l;
       if (!l) return;
       metti(letto, ...[el('strong', {}, l.leggibile ? T.letto : T.non_letto),
-        l.leggibile ? ' ' + [data(l.data), l.esercente, l.totale != null ? soldi(l.totale, l.valuta || n.valuta) : null,
+        l.leggibile ? ' ' + [data(l.data), l.ora, l.esercente, l.totale != null ? soldi(l.totale, l.valuta || n.valuta) : null,
           (l.righe_iva && l.righe_iva.length) || l.esente ? `${T.iva_col} ${ivaTesto(l.righe_iva, l.valuta || n.valuta, l.esente)}` : null]
           .filter(Boolean).join(' · ') : null,
         l.dubbi ? el('span', { class: 'sotto attenzione' }, `${T.dubbi}: ${l.dubbi}`) : null].filter(Boolean));
@@ -2225,7 +2238,7 @@
         l = lettaNuova = r.letta;
         if (l.leggibile) {
           const metti = (campo_, v) => { if (v != null && v !== '') campo_.value = v; };
-          metti(f.data, l.data); metti(f.categoria, l.categoria); metti(f.descrizione, l.descrizione);
+          metti(f.data, l.data); metti(f.categoria, l.categoria); metti(f.descrizione, descrizioneLetta(l));
           metti(f.esercente, l.esercente); metti(f.paese, l.paese); metti(f.importo, l.totale); metti(f.valuta, l.valuta);
           if (l.pagamento === 'contanti') f.pagato.value = 'contanti';
           else if (l.pagamento === 'carta' && f.pagato.value !== 'carta_aziendale') f.pagato.value = 'carta_personale';
