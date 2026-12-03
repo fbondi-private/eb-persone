@@ -31,6 +31,9 @@
     }
     return n;
   }
+  // sostituisce il contenuto di un elemento saltando le parti vuote (con replaceChildren un null
+  // diventava la scritta «null» nella pagina)
+  const metti = (nodo, ...figli) => nodo.replaceChildren(...figli.flat().filter(x => x != null && x !== false));
   const loc = () => (L === 'it' ? 'it-IT' : 'en-GB');
   const data = d => {
     if (!d) return '';
@@ -181,7 +184,7 @@
     const p = profilo.persona || {};
     $('chiSono').textContent = [p.nome, p.cognome].filter(Boolean).join(' ');
     const nav = $('schede');
-    nav.replaceChildren();
+    metti(nav, );
     const att = attuale();
     for (const s of visibili()) {
       const b = el('button', { class: 'scheda-btn', type: 'button', 'aria-current': s === att ? 'page' : null,
@@ -196,12 +199,12 @@
     const s = attuale();
     disegnaTestata();
     const main = $('app');
-    main.replaceChildren(el('p', { class: 'carica' }, T.carico));
-    if (!s) { main.replaceChildren(el('p', { class: 'vuoto' }, T.motivo_non_autorizzato)); return; }
+    metti(main, el('p', { class: 'carica' }, T.carico));
+    if (!s) { metti(main, el('p', { class: 'vuoto' }, T.motivo_non_autorizzato)); return; }
     try {
       await s.vista(main);
     } catch (e) {
-      main.replaceChildren(el('p', { class: 'vuoto' }, T.carica_errore));
+      metti(main, el('p', { class: 'vuoto' }, T.carica_errore));
       errore(e);
     }
   }
@@ -244,7 +247,7 @@
           }) : null)));
     parti.push(el('div', { class: 'card' }, el('h2', {}, T.le_mie_richieste),
       tabella([T.tipo, T.periodo, { t: T.quanto, c: 'num' }, T.stato, T.nota_ufficio, ''], righe)));
-    main.replaceChildren(...parti);
+    metti(main, ...parti);
   }
 
   // modulo per chiedere un'assenza (per sé, o per «persona» se è l'ufficio)
@@ -370,7 +373,7 @@
           ? el('button', { class: 'btn piccolo pos', type: 'button', onclick: async () => {
               try { await rpc('prendi_visione', { doc: d.id }); avviso(T.salvato); mostraSezione(); }
               catch (e) { errore(e); } } }, T.presa_visione) : null)));
-    main.replaceChildren(
+    metti(main, 
       el('div', { class: 'sezione-testa' }, el('h1', {}, T.sez_documenti)),
       el('div', { class: 'card' }, tabella([T.titolo_doc, T.mese, '', ''], righe, T.documenti_vuoto)));
   }
@@ -382,7 +385,7 @@
     const voci = [['ore_contratto', 'ore_contratto'], ['ore_festivita', 'festivita'], ['ore_ferie', 'ferie'],
       ['ore_permessi', 'permessi'], ['ore_malattia', 'malattia'], ['ore_congedi', 'congedi'],
       ['ore_altre', 'altre'], ['ore_lavorate', 'lavorate']];
-    main.replaceChildren(
+    metti(main, 
       el('div', { class: 'sezione-testa' },
         el('div', {}, el('h1', {}, T.sez_ore), el('p', { class: 'spiega' }, T.ore_spiega)),
         el('div', { class: 'strumenti' }, selectMese(meseOre, e => { meseOre = e.target.value; mostraSezione(); }))),
@@ -417,7 +420,7 @@
         ] : null)));
       righe.push(rigaMotivo);
     }
-    main.replaceChildren(
+    metti(main, 
       el('div', { class: 'sezione-testa' },
         el('div', {}, el('h1', {}, T.sez_richieste), leggiSolo ? el('p', { class: 'spiega' }, T.solo_lettura) : null),
         el('div', { class: 'strumenti' }, el('select', { class: 'filtro', 'aria-label': T.stato,
@@ -467,7 +470,7 @@
     const nota = el('input', { type: 'text', maxlength: '300' });
     const msg = el('p', { class: 'msg', role: 'status' });
     const invia = el('button', { class: 'btn primary', type: 'submit' }, T.comunica);
-    main.replaceChildren(
+    metti(main, 
       el('div', { class: 'sezione-testa' }, el('h1', {}, T.sez_disponibilita)),
       el('div', { class: 'card' }, el('p', { class: 'nota-autonomo' }, T.autonomo_spiega_io)),
       el('form', { class: 'card', onsubmit: async e => {
@@ -490,7 +493,7 @@
   // l'ufficio personale: legge le comunicazioni, non c'è niente da approvare
   async function vistaIndisponibilita(main) {
     const lista = await rpc('indisponibilita_elenco', { pid: null });
-    main.replaceChildren(
+    metti(main, 
       el('div', { class: 'sezione-testa' },
         el('div', {}, el('h1', {}, T.sez_indisponibilita), el('p', { class: 'spiega' }, T.indisponibilita_spiega))),
       el('div', { class: 'card' }, tabella(intestIndisponibilita(true),
@@ -529,7 +532,7 @@
       { t: T.gruppo_collaboratori, spiega: T.collaboratori_spiega, persone: lista.filter(p => p.collaboratore) },
       { t: T.gruppo_accessi, spiega: T.accessi_spiega, persone: lista.filter(p => !p.dipendente && !p.collaboratore) },
     ].filter(g => g.persone.length);
-    main.replaceChildren(
+    metti(main, 
       el('div', { class: 'sezione-testa' }, el('h1', {}, T.sez_persone),
         el('div', { class: 'strumenti' },
           selectFiltro(T.societa, T.tutte_aziende, filtroPersoneSoc, societa.filter(s => s.attiva).map(s => [s.id, s.nome]),
@@ -713,7 +716,7 @@
       const disegna = async () => {
         let lista;
         try { lista = await rpc('indisponibilita_elenco', { pid: p.id }); } catch (e) { boxInd.lastChild.textContent = T.carica_errore; return; }
-        boxInd.replaceChildren(el('h3', {}, T.indisponibilita_persona),
+        metti(boxInd, el('h3', {}, T.indisponibilita_persona),
           tabella(intestIndisponibilita(false), righeIndisponibilita(lista, false, disegna), T.nessuna_comunicazione));
       };
       disegna();
@@ -764,7 +767,7 @@
           campo(T.anno_prec, prec), campo(T.maturato, mat), campo(T.goduto, god)),
         el('div', { class: 'azioni-modulo' }, el('button', { class: 'btn', type: 'submit' }, T.salva_btn), msg)));
     }
-    box.replaceChildren(...parti.filter(Boolean));
+    metti(box, ...parti.filter(Boolean));
   }
 
   // nella scheda i documenti si raggruppano per tipo: contratti e Unilav in cima, i cedolini (tanti) in fondo
@@ -775,7 +778,7 @@
     let docs;
     try { docs = await rpc('documenti_elenco', { pid: p.id }); } catch (e) { box.lastChild.textContent = T.carica_errore; return; }
     const dopo = () => disegnaDocumentiPersona(p, box);
-    box.replaceChildren(el('h3', {}, T.documenti_persona),
+    metti(box, el('h3', {}, T.documenti_persona),
       ...(docs.length ? gruppiDocumenti(docs).map(([c, l]) => el('div', { class: 'gruppo-doc' },
         el('h4', {}, `${T['gruppo_doc_' + c] || T.cat_altro} (${l.length})`), elencoDocumenti(l, false, dopo)))
         : [el('p', { class: 'vuoto' }, T.documenti_vuoto)]),
@@ -817,7 +820,7 @@
     const cat = el('select', {});
     const riempiCategorie = () => {
       const prima = cat.value;
-      cat.replaceChildren(...categoriePer(scelte.find(x => x.id === selP.value)).map(c =>
+      metti(cat, ...categoriePer(scelte.find(x => x.id === selP.value)).map(c =>
         el('option', { value: c, selected: c === prima }, T['cat_' + c])));
     };
     riempiCategorie();
@@ -897,7 +900,7 @@
     const visibili = docs.filter(d => (!f.societa || d.societa === f.societa) && (!f.persona || d.persona_id === f.persona)
       && (!f.anno || (d.mese || '').startsWith(f.anno)) && (!f.mese || (d.mese || '').slice(5, 7) === f.mese));
     // i filtri stanno sopra l'elenco, sotto il box per caricare (chiesto da Franco)
-    main.replaceChildren(
+    metti(main, 
       el('div', { class: 'sezione-testa' }, el('h1', {}, T.sez_archivio)),
       el('div', { class: 'card' }, moduloCarica(conDocumenti, () => mostraSezione()) || el('p', { class: 'spiega' }, T.solo_lettura)),
       el('div', { class: 'card' },
@@ -915,7 +918,7 @@
   let socPresenze = null, mesePresenze = null;
   async function vistaPresenze(main) {
     const ammesse = societaPer('ufficio_personale', 'consulente');
-    if (!ammesse.length) { main.replaceChildren(el('p', { class: 'vuoto' }, T.nessuno)); return; }
+    if (!ammesse.length) { metti(main, el('p', { class: 'vuoto' }, T.nessuno)); return; }
     if (!ammesse.some(s => s.id === socPresenze)) {
       const mia = profilo.persona && ammesse.find(s => s.id === profilo.persona.societa);
       socPresenze = (mia || ammesse[0]).id;
@@ -944,7 +947,7 @@
       for (const r of pr.righe) csv.push([r.cognome, r.nome, ident(r), ...colonne.map(([, k]) => n(r[k])), dettaglio(r)]);
       scaricaCsv(`presenze-${socPresenze}-${mesePresenze.slice(0, 7)}.csv`, csv);
     };
-    main.replaceChildren(
+    metti(main, 
       el('div', { class: 'sezione-testa' },
         el('div', {}, el('h1', {}, T.sez_presenze), el('p', { class: 'spiega' }, T.presenze_spiega)),
         el('div', { class: 'strumenti' },
@@ -976,7 +979,7 @@
       el('td', { class: 'num' }, num(x.ore_contratto)), el('td', { class: 'num' }, num(x.ore_lavorate)),
       el('td', { class: 'num' }, num(x.ferie_permessi)), el('td', { class: 'num' }, num(x.altre_assenze)),
       el('td', { class: 'num' }, num(x.ferie_residue)), el('td', { class: 'num' }, num(x.permessi_residui))));
-    main.replaceChildren(
+    metti(main, 
       el('div', { class: 'sezione-testa' },
         el('div', {}, el('h1', {}, T.sez_riepilogo), el('p', { class: 'spiega' }, T.riepilogo_spiega)),
         el('div', { class: 'strumenti' }, selectMese(meseRiepilogo, e => { meseRiepilogo = e.target.value; mostraSezione(); }))),
@@ -1095,7 +1098,7 @@
   async function caricaRicevute(files, soc, box, dopo, commessa) {
     if (!files.length) return;
     const lista = el('ul', { class: 'coda' });
-    box.replaceChildren(lista);
+    metti(box, lista);
     box.hidden = false;
     let nota;
     try { nota = await bozzaPer(soc); } catch (e) { errore(e); return; }
@@ -1162,7 +1165,7 @@
         video.srcObject = flusso;
         const dev = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput');
         const att = flusso.getVideoTracks()[0].getSettings().deviceId;
-        scelta.replaceChildren(...dev.map((d, i) => el('option', { value: d.deviceId, selected: d.deviceId === att },
+        metti(scelta, ...dev.map((d, i) => el('option', { value: d.deviceId, selected: d.deviceId === att },
           d.label || `${T.fotocamera} ${i + 1}`)));
         scelta.hidden = dev.length < 2;
         msg.textContent = '';
@@ -1215,7 +1218,7 @@
   async function vistaSpese(main) {
     const [note, ammesse, veicoli] = await Promise.all([rpc('note_elenco', { solo: 'mie' }), rpc('note_societa'), rpc('veicoli_elenco')]);
     elencoNote = note;
-    if (!ammesse.length) { main.replaceChildren(el('p', { class: 'vuoto' }, T.motivo_non_autorizzato)); return; }
+    if (!ammesse.length) { metti(main, el('p', { class: 'vuoto' }, T.motivo_non_autorizzato)); return; }
     if (!ammesse.includes(socSpese)) {
       const ricordata = leggiSoc();
       socSpese = ammesse.includes(ricordata) ? ricordata : ammesse.includes(profilo.persona.societa) ? profilo.persona.societa : ammesse[0];
@@ -1247,7 +1250,7 @@
       carica(Array.from(e.dataTransfer.files || []));
     });
     const bozza = note.find(n => n.stato === 'bozza' && n.societa === socSpese);
-    main.replaceChildren(
+    metti(main, 
       el('div', { class: 'sezione-testa' },
         el('div', {}, el('h1', {}, T.sez_spese), el('p', { class: 'spiega' }, T.spese_spiega)),
         el('div', { class: 'strumenti' },
@@ -1326,7 +1329,7 @@
       onclick: () => apriRicevuta(s.ricevuta) }, /\.pdf$/i.test(s.ricevuta) ? 'PDF' : '…');
     if (!/\.pdf$/i.test(s.ricevuta)) {
       sb.storage.from(RICEVUTE).download(s.ricevuta).then(({ data: blob }) => {
-        if (blob) b.replaceChildren(el('img', { src: URL.createObjectURL(blob), alt: '' }));
+        if (blob) metti(b, el('img', { src: URL.createObjectURL(blob), alt: '' }));
       }).catch(() => {});
     }
     return b;
@@ -1538,7 +1541,7 @@
     if (daAprire && n.modificabile) {
       const prossima = n.spese.find(x => !x.confermata && x.id !== daAprire.id);
       boxModulo.append(moduloSpesa(n, daAprire, veicoli, () => aggiorna(prossima ? { spesa: prossima.id } : undefined),
-        () => boxModulo.replaceChildren()));
+        () => metti(boxModulo, )));
       boxModulo.scrollIntoView({ block: 'start' });
     } else if (!daAprire && n.modificabile && daConfermare) {
       // si parte dalla prima spesa da controllare
@@ -1633,7 +1636,7 @@
         const somma = Math.round(complete.reduce((t, r) => t + Number(r.imponibile) + Number(r.imposta), 0) * 100) / 100;
         if (Math.abs(somma - Number(f.importo.value)) > 0.02) a.push(['neg', T.iva_non_quadra_spiega(soldi(somma, f.valuta.value || n.valuta))]);
       }
-      avvisi.replaceChildren(...a.map(([c, t]) => el('p', { class: 'avviso-riga ' + c }, t)));
+      metti(avvisi, ...a.map(([c, t]) => el('p', { class: 'avviso-riga ' + c }, t)));
     };
     const chiediCambio = async () => {
       const val = (f.valuta.value || '').toUpperCase();
@@ -1655,7 +1658,7 @@
       return i;
     };
     const disegnaIva = () => {
-      boxIva.replaceChildren(
+      metti(boxIva, 
         el('div', { class: 'iva-testa' }, el('span', {}, T.iva_per_aliquota),
           el('button', { class: 'btn piccolo', type: 'button',
             onclick: () => { righe.push({ aliquota: null, imponibile: null, imposta: null }); disegnaIva(); aggiorna(); } }, T.aggiungi_aliquota)),
@@ -1671,7 +1674,7 @@
     const disegnaLetto = () => {
       letto.hidden = !l;
       if (!l) return;
-      letto.replaceChildren(...[el('strong', {}, l.leggibile ? T.letto : T.non_letto),
+      metti(letto, ...[el('strong', {}, l.leggibile ? T.letto : T.non_letto),
         l.leggibile ? ' ' + [data(l.data), l.esercente, l.totale != null ? soldi(l.totale, l.valuta || n.valuta) : null,
           l.righe_iva && l.righe_iva.length ? `${T.iva_col} ${ivaTesto(l.righe_iva, l.valuta || n.valuta)}` : null]
           .filter(Boolean).join(' · ') : null,
@@ -1725,7 +1728,19 @@
         ospiti_esterni: f.categoria.value === 'ristorante' ? f.esterni.value : null,
         iva_righe: piene().length ? piene() : null });
       if (lettaNuova) dati.letta = lettaNuova;
-      if (!km && (!dati.importo || !dati.pagato_con)) { msg.textContent = T.err_spesa_incompleta; msg.className = 'msg err'; return; }
+      // i campi che mancano, per nome e in rosso (prima diceva solo «completa…»)
+      const obbligatori = [[f.data, T.data_spesa], [f.categoria, T.categoria], [f.descrizione, T.motivo]].concat(km
+        ? [[f.veicolo, T.veicolo], [f.km, T.km], [f.partenza, T.partenza], [f.arrivo, T.arrivo]]
+        : [[f.importo, T.importo], [f.valuta, T.valuta], [f.pagato, T.pagato_con]]);
+      if (!km && val && val !== n.valuta) obbligatori.push([f.cambio, T.cambio_etichetta(val, n.valuta)]);
+      form.querySelectorAll('.campo.manca').forEach(x => x.classList.remove('manca'));
+      const vuoti = obbligatori.filter(([c]) => !String(c.value || '').trim());
+      if (vuoti.length) {
+        vuoti.forEach(([c]) => c.closest('.campo').classList.add('manca'));
+        msg.textContent = T.mancano(vuoti.map(([, t]) => t)); msg.className = 'msg err';
+        vuoti[0][0].focus();
+        return;
+      }
       invia.disabled = true; msg.textContent = T.verifico; msg.className = 'msg';
       try {
         await rpc('spesa_salva', { dati });
@@ -1749,6 +1764,8 @@
         el('button', { class: 'btn', type: 'button', onclick: chiudi }, T.annulla), msg));
     disegnaIva();
     disegnaLetto();
+    form.addEventListener('input', e => { const c = e.target.closest('.campo'); if (c) c.classList.remove('manca'); });
+    form.addEventListener('change', e => { const c = e.target.closest('.campo'); if (c) c.classList.remove('manca'); });
     aggiorna();
     if (!cCambio.hidden && !f.cambio.value) chiediCambio();
     return form;
@@ -1864,7 +1881,7 @@
       el('td', {}, el('span', { class: 'stato ' + (c.attiva ? 'approvata' : 'annullata') }, c.attiva ? T.attiva_commessa_breve : T.chiusa)),
       el('td', { class: 'azioni' }, el('button', { class: 'btn piccolo', type: 'button',
         onclick: e => { e.stopPropagation(); apriCommessa(c.id); } }, T.apri))));
-    main.replaceChildren(
+    metti(main, 
       el('div', { class: 'sezione-testa' }, el('div', {}, el('h1', {}, T.sez_commesse), el('p', { class: 'spiega' }, T.commesse_spiega))),
       ammesse.length ? nuova : null,
       el('div', { class: 'card' }, tabella([T.commessa, T.societa_fattura, T.valuta, { t: T.spese_col, c: 'num' }, T.stato, ''], righe,
@@ -1932,13 +1949,13 @@
     };
     const disegna = async () => {
       Object.assign(fe, { dal: dal.value, al: al.value, daApprovare: daApprovare.checked, soloRifatturabili: soloRif.checked, persone: persone.checked });
-      box.replaceChildren(el('p', { class: 'carica' }, T.carico));
+      metti(box, el('p', { class: 'carica' }, T.carico));
       let est;
       try {
         est = await rpc('commessa_estratto', { cid: c.id, dal: dal.value || null, al: al.value || null,
           stati: daApprovare.checked ? ['inviata', 'approvata', 'rimborsata'] : ['approvata', 'rimborsata'],
           solo_rifatturabili: soloRif.checked });
-      } catch (e) { box.replaceChildren(el('p', { class: 'vuoto' }, T.carica_errore)); errore(e); return; }
+      } catch (e) { metti(box, el('p', { class: 'vuoto' }, T.carica_errore)); errore(e); return; }
       righe = est.righe;
       for (const r of righe) r.in_commessa = await converti(r);
       const mancanti = righe.filter(r => r.in_commessa == null).length;
@@ -1958,7 +1975,7 @@
         }, 'neg') : null)));
       const intest = [T.data_spesa, persone.checked ? T.persona : null, T.motivo, { t: T.importo, c: 'num' },
         { t: T.importo_in(c.valuta), c: 'num' }, T.nota_col, ''].filter(Boolean);
-      box.replaceChildren(
+      metti(box, 
         tabella(intest, tr, T.nessuna_spesa_commessa),
         righe.length ? el('p', { class: 'totale-estratto' }, `${T.totale}: `, el('strong', {}, soldi(totale, c.valuta)),
           mancanti ? el('span', { class: 'attenzione' }, ' · ' + T.righe_senza_cambio(mancanti)) : null) : null,
@@ -2047,7 +2064,7 @@
         scaricaCsv(`note-spese-${socExport}-${meseNote.slice(0, 7)}.csv`, righeCsvSpese(righe, true));
       } catch (e) { errore(e); }
     };
-    main.replaceChildren(
+    metti(main, 
       el('div', { class: 'sezione-testa' },
         el('div', {}, el('h1', {}, T.sez_note), el('p', { class: 'spiega' }, soloConsulente ? T.note_spiega_consulente : T.note_spiega_ufficio)),
         el('div', { class: 'strumenti' },

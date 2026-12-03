@@ -291,6 +291,7 @@ window.TESTI = {
     nessuna_spesa_commessa: 'Nessuna spesa con questi filtri.', pdf_cliente: 'PDF per il cliente',
     nota_cliente_titolo: x => `Nota spese · ${x}`, per_cliente: x => `Per ${x}`, periodo_dal_al: (a, b) => `Spese dal ${a} al ${b}`,
     cambi_nota: 'Importi in valuta diversa convertiti al cambio BCE del giorno della spesa. Ricevute allegate.',
+    mancano: l => `Manca: ${l.join(', ')}.`,
     err_codice_usato: 'Questo codice è già usato da un\'altra commessa.', err_commessa_non_valida: 'La commessa è chiusa o non esiste più.',
     // tornare indietro (migrazione 14)
     torna_indietro: 'Torna indietro', conferma_ritorno: 'Confermi? Torna indietro',
@@ -581,6 +582,7 @@ window.TESTI = {
     nessuna_spesa_commessa: 'No expenses with these filters.', pdf_cliente: 'PDF for the client',
     nota_cliente_titolo: x => `Expense report · ${x}`, per_cliente: x => `For ${x}`, periodo_dal_al: (a, b) => `Expenses from ${a} to ${b}`,
     cambi_nota: 'Amounts in other currencies converted at the ECB rate of the expense date. Receipts attached.',
+    mancano: l => `Missing: ${l.join(', ')}.`,
     err_codice_usato: 'This code is already used by another project.', err_commessa_non_valida: 'The project is closed or no longer exists.',
     // going back (migration 14)
     torna_indietro: 'Go back', conferma_ritorno: 'Sure? Go back',
