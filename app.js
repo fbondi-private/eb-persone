@@ -1021,8 +1021,9 @@
   const chiaveSoc = () => 'eb-hr-societa-spese-' + (profilo.persona ? profilo.persona.id : '');
   const leggiSoc = () => { try { return localStorage.getItem(chiaveSoc()); } catch (e) { return null; } };
   const ricordaSoc = v => { try { localStorage.setItem(chiaveSoc(), v); } catch (e) { /* solo comodità */ } };
-  const ivaTesto = (righe, valuta) => (righe || []).map(r =>
-    `${r.aliquota != null ? num(r.aliquota) + '%' : '?'}: ${r.imposta != null ? soldi(r.imposta, valuta) : '–'}`).join(' · ');
+  const ivaTesto = (righe, valuta, esente) => [...(righe || []).map(r =>
+    `${r.aliquota != null ? num4(r.aliquota) + '%' : '?'}: ${r.imposta != null ? soldi(r.imposta, valuta) : '–'}`),
+    esente ? `${T.esente_breve} ${soldi(esente, valuta)}` : null].filter(Boolean).join(' · ');
   let noteDaApprovare = 0;
 
   // funzione sul server (Edge Function): l'errore arriva come { errore: '...' }
@@ -1085,7 +1086,7 @@
       Object.assign(dati, { data: l.data, categoria: l.categoria, descrizione: l.descrizione, esercente: l.esercente,
         paese: l.paese, importo: l.totale, valuta: l.valuta || nota.valuta, iva: l.iva,
         pagato_con: l.pagamento === 'contanti' ? 'contanti' : l.pagamento === 'carta' ? 'carta_personale' : null,
-        iva_righe: l.righe_iva && l.righe_iva.length ? l.righe_iva : null });
+        iva_righe: l.righe_iva && l.righe_iva.length ? l.righe_iva : null, importo_esente: l.esente ?? null });
       if (dati.valuta !== nota.valuta) {
         const c = await cambioBce(l.data, dati.valuta, nota.valuta);
         if (c) { dati.cambio = c.cambio; dati.cambio_fonte = c.fonte; }
@@ -1489,7 +1490,7 @@
                s.ospiti_esterni ? `${T.ospiti_esterni}: ${s.ospiti_esterni}` : null,
                s.cliente ? `${T.cliente}: ${s.cliente}` : null].filter(Boolean).join(' · ')) : null,
             s.commessa ? el('span', { class: 'sotto' }, `${T.commessa}: ${s.commessa}` + (s.rifatturabile ? '' : ` · ${T.non_rifatturabile}`)) : null,
-            s.iva_righe ? el('span', { class: 'sotto' }, `${T.iva_col} ${ivaTesto(s.iva_righe, s.valuta)}`)
+            s.iva_righe || s.importo_esente ? el('span', { class: 'sotto' }, `${T.iva_col} ${ivaTesto(s.iva_righe, s.valuta, s.importo_esente)}`)
               : s.iva != null ? el('span', { class: 'sotto' }, `${T.iva_col} ${soldi(s.iva, s.valuta)}`) : null,
             el('div', {}, (s.avvisi || []).map(chipAvviso)),
             s.commento ? el('p', { class: 'commento' }, (s.da_correggere ? T.da_correggere_txt + ': ' : '') + s.commento) : null),
@@ -1569,6 +1570,7 @@
         autocapitalize: 'characters', pattern: '[A-Za-z]{3}' }),
       cambio: el('input', { type: 'number', step: '0.000001', min: '0', value: s.cambio && Number(s.cambio) !== 1 ? s.cambio : '' }),
       iva: el('input', { type: 'number', step: '0.01', value: s.iva ?? '' }),
+      esente: el('input', { type: 'number', step: '0.01', min: '0', value: s.importo_esente ?? '', placeholder: T.esente_ph }),
       pagato: el('select', {}, el('option', { value: '' }, '–'),
         PAGAMENTI.map(p => el('option', { value: p, selected: p === s.pagato_con }, T['pag_' + p]))),
       interni: el('input', { type: 'text', value: s.ospiti_interni || '', maxlength: '300' }),
@@ -1631,10 +1633,17 @@
         a.push(['', T.diversa_spiega(soldi(l.totale, l.valuta || n.valuta))]);
       }
       if (l && l.leggibile && l.data && f.data.value && f.data.value !== l.data) a.push(['', T.diversa_spiega(data(l.data))]);
+      // i conti tornano in uno dei due modi: imponibili diversi per aliquota (IVA europea), oppure più imposte
+      // sulla stessa base (Stati Uniti: lo stesso imponibile ripetuto si conta una volta); più la parte esente
       const complete = piene();
       if (!km && complete.length && complete.every(r => r.imponibile != null && r.imposta != null) && f.importo.value !== '') {
-        const somma = Math.round(complete.reduce((t, r) => t + Number(r.imponibile) + Number(r.imposta), 0) * 100) / 100;
-        if (Math.abs(somma - Number(f.importo.value)) > 0.02) a.push(['neg', T.iva_non_quadra_spiega(soldi(somma, f.valuta.value || n.valuta))]);
+        const tot = Number(f.importo.value), es = Number(f.esente.value || 0);
+        const imposte = complete.reduce((t, r) => t + Number(r.imposta), 0);
+        const sep = Math.round((complete.reduce((t, r) => t + Number(r.imponibile), 0) + imposte + es) * 100) / 100;
+        const base = Math.round(([...new Set(complete.map(r => Number(r.imponibile)))].reduce((t, x) => t + x, 0) + imposte + es) * 100) / 100;
+        if (Math.abs(sep - tot) > 0.02 && Math.abs(base - tot) > 0.02) {
+          a.push(['neg', T.iva_non_quadra_spiega(soldi(Math.abs(base - tot) < Math.abs(sep - tot) ? base : sep, f.valuta.value || n.valuta))]);
+        }
       }
       metti(avvisi, ...a.map(([c, t]) => el('p', { class: 'avviso-riga ' + c }, t)));
     };
@@ -1653,7 +1662,7 @@
     f.cambio.addEventListener('input', () => { fonte = null; });
     // righe IVA: si aggiungono, si correggono, si tolgono
     const casella = (r, k) => {
-      const i = el('input', { type: 'number', step: '0.01', value: r[k] ?? '', 'aria-label': T['iva_' + k] });
+      const i = el('input', { type: 'number', step: k === 'aliquota' ? '0.001' : '0.01', value: r[k] ?? '', 'aria-label': T['iva_' + k] });
       i.addEventListener('input', () => { r[k] = i.value === '' ? null : Number(i.value); aggiorna(); });
       return i;
     };
@@ -1667,7 +1676,8 @@
           el('tbody', {}, righe.map((r, i) => el('tr', {},
             el('td', {}, casella(r, 'aliquota')), el('td', {}, casella(r, 'imponibile')), el('td', {}, casella(r, 'imposta')),
             el('td', {}, el('button', { class: 'btn piccolo', type: 'button', 'aria-label': T.togli,
-              onclick: () => { righe.splice(i, 1); disegnaIva(); aggiorna(); } }, '×')))))) : null);
+              onclick: () => { righe.splice(i, 1); disegnaIva(); aggiorna(); } }, '×')))))) : null,
+        el('label', { class: 'campo iva-esente' }, el('span', {}, T.importo_esente), f.esente));
     };
     // la lettura automatica: quello che ha letto, e i dubbi
     const letto = el('div', { class: 'letto largo' });
@@ -1676,7 +1686,7 @@
       if (!l) return;
       metti(letto, ...[el('strong', {}, l.leggibile ? T.letto : T.non_letto),
         l.leggibile ? ' ' + [data(l.data), l.esercente, l.totale != null ? soldi(l.totale, l.valuta || n.valuta) : null,
-          l.righe_iva && l.righe_iva.length ? `${T.iva_col} ${ivaTesto(l.righe_iva, l.valuta || n.valuta)}` : null]
+          (l.righe_iva && l.righe_iva.length) || l.esente ? `${T.iva_col} ${ivaTesto(l.righe_iva, l.valuta || n.valuta, l.esente)}` : null]
           .filter(Boolean).join(' · ') : null,
         l.dubbi ? el('span', { class: 'sotto attenzione' }, `${T.dubbi}: ${l.dubbi}`) : null].filter(Boolean));
     };
@@ -1694,6 +1704,7 @@
           else if (l.pagamento === 'carta' && f.pagato.value !== 'carta_aziendale') f.pagato.value = 'carta_personale';
           righe = (l.righe_iva || []).map(x => Object.assign({}, x));
           if (!righe.length) f.iva.value = l.iva ?? '';
+          f.esente.value = l.esente ?? '';
           disegnaIva();
         }
         disegnaLetto();
@@ -1726,7 +1737,7 @@
         cambio: val !== n.valuta ? f.cambio.value : null, cambio_fonte: fonte, iva: f.iva.value, pagato_con: f.pagato.value,
         ospiti_interni: f.categoria.value === 'ristorante' ? f.interni.value : null,
         ospiti_esterni: f.categoria.value === 'ristorante' ? f.esterni.value : null,
-        iva_righe: piene().length ? piene() : null });
+        iva_righe: piene().length ? piene() : null, importo_esente: f.esente.value === '' ? null : f.esente.value });
       if (lettaNuova) dati.letta = lettaNuova;
       // i campi che mancano, per nome e in rosso (prima diceva solo «completa…»)
       const obbligatori = [[f.data, T.data_spesa], [f.categoria, T.categoria], [f.descrizione, T.motivo]].concat(km
@@ -1775,7 +1786,7 @@
   function righeCsvSpese(spese, conPersona) {
     const n2 = v => (v == null || v === '' ? '' : (L === 'it' ? String(Number(v)).replace('.', ',') : String(Number(v))));
     const intest = [...(conPersona ? [T.cognome, T.nome, T.codice_fiscale + ' / ' + T.numero_avs, T.nota_col, T.approvata_il, T.rimborso] : []),
-      T.data_spesa, T.categoria, T.motivo, T.esercente, T.paese, T.importo, T.valuta, T.iva_col, T.iva_per_aliquota,
+      T.data_spesa, T.categoria, T.motivo, T.esercente, T.paese, T.importo, T.valuta, T.iva_col, T.iva_per_aliquota, T.importo_esente,
       T.cambio_col, T.importo_nota, T.valuta_nota,
       T.rimborsabile, T.pagato_con, T.km, T.tariffa, T.partenza, T.arrivo, T.ospiti_interni, T.ospiti_esterni, T.cliente, T.commessa,
       T.rifatturabile_lbl, T.avvisi];
@@ -1785,7 +1796,7 @@
         s.approvata_il ? data(s.approvata_il) : '', T['modo_' + s.rimborso_modo] || ''] : []),
         data(s.data), L === 'it' ? (s.categoria_it || s.categoria) : (s.categoria_en || s.categoria), s.descrizione, s.esercente, s.paese,
         n2(s.importo), s.valuta, n2(s.iva),
-        (s.iva_righe || []).map(r => `${n2(r.aliquota)}%: ${n2(r.imponibile)} + ${n2(r.imposta)}`).join('; '),
+        (s.iva_righe || []).map(r => `${n2(r.aliquota)}%: ${n2(r.imponibile)} + ${n2(r.imposta)}`).join('; '), n2(s.importo_esente),
         n2(s.cambio), n2(s.importo_nota), s.valuta_nota, s.rimborsabile ? T.si : T.no,
         s.pagato_con && s.km == null ? T['pag_' + s.pagato_con] : '', n2(s.km), n2(s.tariffa), s.partenza, s.arrivo, s.ospiti_interni,
         s.ospiti_esterni, s.cliente, s.commessa || '', s.commessa ? (s.rifatturabile === false ? T.no : T.si) : '',
@@ -1805,7 +1816,7 @@
     const tot = n.spese.reduce((a, s) => a + Number(s.importo_nota || 0), 0);
     const rimb = n.spese.filter(s => s.rimborsabile).reduce((a, s) => a + Number(s.importo_nota || 0), 0);
     const righe = n.spese.map(s => `<tr><td>${esc(data(s.data))}</td><td>${esc(nomeCategoria(s.categoria))}</td>
-      <td>${esc(s.descrizione)}<br><small>${esc(s.categoria === 'chilometri' ? `${num(s.km)} ${s.unita || 'km'} · ${s.partenza} → ${s.arrivo}` : s.esercente || '')}</small>${s.iva_righe ? `<br><small>${esc(T.iva_col + ' ' + ivaTesto(s.iva_righe, s.valuta))}</small>` : ''}</td>
+      <td>${esc(s.descrizione)}<br><small>${esc(s.categoria === 'chilometri' ? `${num(s.km)} ${s.unita || 'km'} · ${s.partenza} → ${s.arrivo}` : s.esercente || '')}</small>${s.iva_righe || s.importo_esente ? `<br><small>${esc(T.iva_col + ' ' + ivaTesto(s.iva_righe, s.valuta, s.importo_esente))}</small>` : ''}</td>
       <td>${esc(s.pagato_con && s.categoria !== 'chilometri' ? T['pag_' + s.pagato_con] : '')}</td>
       <td style="text-align:right">${esc(soldi(s.importo, s.valuta))}${s.valuta !== n.valuta ? `<br><small>${esc(soldi(s.importo_nota, n.valuta))}</small>` : ''}</td></tr>`).join('');
     w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${esc(T.nota_n(n.numero))}</title>
@@ -1997,10 +2008,10 @@
   function csvEstratto(c, righe) {
     const n2 = v => (v == null || v === '' ? '' : (L === 'it' ? String(Number(v)).replace('.', ',') : String(Number(v))));
     const out = [[T.data_spesa, T.persona, T.categoria, T.motivo, T.esercente, T.paese, T.importo, T.valuta, T.importo_in(c.valuta),
-      T.iva_col, T.iva_per_aliquota, T.nota_col, T.stato, T.rifatturabile_lbl]];
+      T.iva_col, T.iva_per_aliquota, T.importo_esente, T.nota_col, T.stato, T.rifatturabile_lbl]];
     for (const r of righe) out.push([data(r.data), r.persona, L === 'it' ? r.categoria_it : r.categoria_en, r.descrizione, r.esercente,
       r.paese, n2(r.importo), r.valuta, n2(r.in_commessa), n2(r.iva),
-      (r.iva_righe || []).map(x => `${n2(x.aliquota)}%: ${n2(x.imponibile)} + ${n2(x.imposta)}`).join('; '),
+      (r.iva_righe || []).map(x => `${n2(x.aliquota)}%: ${n2(x.imponibile)} + ${n2(x.imposta)}`).join('; '), n2(r.importo_esente),
       r.numero, T['nota_' + r.stato] || r.stato, r.rifatturabile ? T.si : T.no]);
     scaricaCsv(`commessa-${c.codice}.csv`, out);
   }
