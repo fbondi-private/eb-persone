@@ -251,6 +251,16 @@
   const societaPer = (...ruoli) => societa.filter(s => s.attiva && profilo.ruoli.some(x =>
     ruoli.includes(x.ruolo) && (x.societa == null || x.societa === s.id)));
   const nomeSocieta = id => (societa.find(s => s.id === id) || {}).nome || id || '–';
+  // nome di un tipo di assenza nella lingua della pagina: dal codice, oppure (dove il server
+  // manda solo il nome, come nel prospetto presenze) riconoscendo il nome del database
+  const nomeTipo = (id, nome) => {
+    for (const l of id ? [] : ['it', 'en']) {
+      const m = window.TESTI[l].tipi_assenza;
+      id = Object.keys(m).find(x => m[x] === nome);
+      if (id) break;
+    }
+    return (id && T.tipi_assenza[id]) || nome || id || '';
+  };
 
   // ------------------------------------------------------------- sezioni
   // Ogni sezione sta in un'area: «mio» (le proprie pagine) o «gestione» (gestire gli altri). Chi le ha
@@ -373,7 +383,7 @@
     parti.push(moduloRichiesta(d.tipi, null, () => mostraSezione()));
 
     const righe = d.richieste.map(r => el('tr', {},
-      el('td', {}, r.tipo),
+      el('td', {}, nomeTipo(r.tipo_id, r.tipo)),
       el('td', {}, periodo(r)),
       el('td', { class: 'num' }, quantita(r.durata, r.unita)),
       el('td', {}, stato(r.stato)),
@@ -390,7 +400,7 @@
 
   // modulo per chiedere un'assenza (per sé, o per «persona» se è l'ufficio)
   function moduloRichiesta(tipi, persona, dopo) {
-    const selTipo = el('select', {}, tipi.map(t => el('option', { value: t.id }, t.nome)));
+    const selTipo = el('select', {}, tipi.map(t => el('option', { value: t.id }, nomeTipo(t.id, t.nome))));
     const dal = el('input', { type: 'date', required: true });
     const al = el('input', { type: 'date', required: true });
     const mezza = el('input', { type: 'checkbox' });
@@ -546,7 +556,7 @@
           el('button', { class: 'btn piccolo', type: 'button', onclick: () => { rigaMotivo.hidden = true; } }, T.annulla))));
       righe.push(el('tr', {},
         el('td', {}, q.persona, el('span', { class: 'sotto' }, [nomeSocieta(q.societa), q.mia ? T.richiesta_tua : null].filter(Boolean).join(' · '))),
-        el('td', {}, q.tipo, q.protocollo ? el('span', { class: 'sotto' }, `${T.protocollo}: ${q.protocollo}`) : null),
+        el('td', {}, nomeTipo(q.tipo_id, q.tipo), q.protocollo ? el('span', { class: 'sotto' }, `${T.protocollo}: ${q.protocollo}`) : null),
         el('td', {}, periodo(q)),
         el('td', { class: 'num' }, quantita(q.durata, q.unita)),
         el('td', { class: 'num' }, q.disponibile != null ? quantita(q.disponibile, q.unita) : ''),
@@ -1083,7 +1093,7 @@
     }
     const pr = await rpc('prospetto_presenze', { soc: socPresenze, mese: mesePresenze });
     const ident = r => r.codice_fiscale || r.numero_avs || r.numero_ni || r.numero_ssn || '';
-    const dettaglio = r => r.assenze.map(a => `${a.tipo} ${T.dal_al(data(a.dal), data(a.al))}` +
+    const dettaglio = r => r.assenze.map(a => `${nomeTipo(a.tipo_id, a.tipo)} ${T.dal_al(data(a.dal), data(a.al))}` +
       (a.ore ? ` (${quantita(a.ore, 'ore')})` : a.mezza_giornata ? ` (${T.mezza.toLowerCase()})` : '') +
       (a.protocollo ? ` · ${a.protocollo}` : '')).join('; ');
     const colonne = [['ore_contratto', 'ore_contratto'], ['ore_festivita', 'festivita'], ['ore_ferie', 'ferie'],
