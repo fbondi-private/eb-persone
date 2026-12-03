@@ -1658,7 +1658,9 @@
   }
 
   async function vistaSpese(main) {
-    const [note, ammesse, veicoli] = await Promise.all([rpc('note_elenco', { solo: 'mie' }), rpc('note_societa'), rpc('veicoli_elenco')]);
+    // estratti_elenco dice anche dove l'estratto conto della carta vale come giustificativo (migrazione 24)
+    const [note, ammesse, veicoli, est] = await Promise.all([rpc('note_elenco', { solo: 'mie' }), rpc('note_societa'), rpc('veicoli_elenco'),
+      rpc('estratti_elenco').catch(() => null)]);
     elencoNote = note;
     if (!ammesse.length) { metti(main, el('p', { class: 'vuoto' }, T.motivo_non_autorizzato)); return; }
     if (!ammesse.includes(socSpese)) {
@@ -1718,7 +1720,9 @@
         el('button', { class: 'btn primary', type: 'button', onclick: () => scegli.click() }, T.scegli_file),
         el('button', { class: 'btn primary', type: 'button', onclick: () => apriFotocamera(carica) }, T.scatta),
         el('button', { class: 'btn', type: 'button', onclick: () => nuovaSpesa('chilometri') }, T.rimborso_km),
-        el('button', { class: 'btn', type: 'button', onclick: () => nuovaSpesa('manuale') }, T.senza_ricevuta)),
+        el('button', { class: 'btn', type: 'button', onclick: () => nuovaSpesa('manuale') }, T.senza_ricevuta),
+        est && est.societa && est.societa[socSpese] != null
+          ? el('button', { class: 'btn', type: 'button', onclick: () => apriEstratti(sceltaNota.value) }, T.carica_estratto) : null),
       scegli);
     zona.addEventListener('dragover', e => { e.preventDefault(); zona.classList.add('sopra'); });
     zona.addEventListener('dragleave', () => zona.classList.remove('sopra'));
@@ -1791,6 +1795,243 @@
     return box;
   }
 
+  // ---------------------------------------------- estratto conto della carta
+  // Migrazioni 24-25 e funzione «leggi_estratto» (chiesto da Franco il 3/12/2026). Solo per le società
+  // dove la legge lo ammette (hr.societa.estratto_soglia: Eventboost Inc, 75 $, 26 CFR 1.274-5): si carica
+  // l'estratto, Claude ne legge i movimenti, la persona spunta le righe di lavoro e scrive il motivo;
+  // ogni riga diventa una spesa confermata. Albergo e importi dalla soglia in su: «serve la ricevuta»,
+  // che si aggiunge poi alla spesa (più file per una spesa).
+  async function apriEstratti(notaPreferita) {
+    let est;
+    try { est = await rpc('estratti_elenco'); } catch (e) { errore(e); return; }
+    const soglie = est.societa || {};
+    const socs = Object.keys(soglie);
+    const corpo = el('div', {});
+    const pannello = el('div', { class: 'pannello largo', role: 'dialog', 'aria-modal': 'true', 'aria-label': T.ec_titolo },
+      el('div', { class: 'pannello-testa' }, el('h2', {}, T.ec_titolo),
+        el('button', { class: 'btn piccolo', type: 'button', onclick: chiudiPannello }, T.chiudi)),
+      corpo);
+    apriVelo(pannello);
+    const periodoEstratto = e => (e.dal || e.al ? T.dal_al(data(e.dal || e.al), data(e.al || e.dal)) : '–');
+    const coda = el('ul', { class: 'coda', hidden: true });
+    const scegli = el('input', { type: 'file', accept: 'application/pdf,image/*', multiple: true, hidden: true,
+      onchange: e => { const f = Array.from(e.target.files); e.target.value = ''; carica(f); } });
+
+    // un file per estratto: si carica nella propria cartella e lo legge «leggi_estratto»
+    async function carica(files) {
+      if (!files.length) return;
+      coda.hidden = false;
+      for (const f of files) {
+        const stato_ = el('span', { class: 'esito' }, T.preparo);
+        coda.append(el('li', {}, el('span', { class: 'nome-file' }, f.name || T.foto), stato_));
+        const esito = (t, cls) => { stato_.textContent = t; stato_.className = 'esito ' + (cls || ''); };
+        let percorso = null;
+        try {
+          if (f.size > 30 * 1024 * 1024) throw new Error('file_troppo_grande');
+          const p = await preparaFile(f);
+          if (p.blob.size > 10 * 1024 * 1024) throw new Error('file_troppo_grande');
+          esito(T.carico_file);
+          const nome = `${profilo.persona.id}/${oggi().replace(/-/g, '')}-${casuale()}-estratto.${p.est}`;
+          const { error } = await sb.storage.from(RICEVUTE).upload(nome, p.blob, { contentType: p.tipo, upsert: false });
+          if (error) throw error;
+          percorso = nome;
+          esito(T.ec_leggo);
+          const r = await funzione('leggi_estratto', { percorso });
+          if (r.gia_caricato) {
+            // lo stesso file era già stato caricato: la copia appena caricata non serve
+            await sb.storage.from(RICEVUTE).remove([percorso]).catch(() => {});
+            esito(T.ec_gia, 'attenzione');
+          } else {
+            esito(T.ec_letto(r.movimenti) + (r.dubbi ? ` · ${T.dubbi}: ${r.dubbi}` : ''), r.dubbi ? 'attenzione' : 'ok');
+          }
+          percorso = null;
+        } catch (e) {
+          // il file non letto non resta nella cartella (se invece l'estratto è stato salvato, il
+          // database non lascia cancellare il suo file)
+          if (percorso) await sb.storage.from(RICEVUTE).remove([percorso]).catch(() => {});
+          esito(messaggioErrore(e), 'err');
+        }
+      }
+      try { est = await rpc('estratti_elenco'); disegnaElenco(); } catch (e) { errore(e); }
+    }
+
+    function disegnaElenco() {
+      const righe = (est.estratti || []).map(e => {
+        const fatte = (e.importate || []).length;
+        return el('tr', {},
+          el('td', {}, el('strong', {}, e.emittente || T.ec_estratto), e.titolare ? el('span', { class: 'sotto' }, e.titolare) : null,
+            e.dubbi ? el('span', { class: 'sotto attenzione' }, `${T.dubbi}: ${e.dubbi}`) : null),
+          el('td', {}, periodoEstratto(e)),
+          el('td', {}, T.ec_conta((e.movimenti || []).length, fatte)),
+          el('td', { class: 'azioni' },
+            el('button', { class: 'btn piccolo primary', type: 'button', onclick: () => righeEstratto(e) }, T.ec_scegli),
+            el('button', { class: 'btn piccolo', type: 'button', onclick: () => apriRicevuta(e.file) }, T.apri),
+            // con righe già in una nota l'estratto resta: è il giustificativo di quelle spese
+            fatte ? null : conConferma(T.togli, T.ec_conferma_togli, async () => {
+              try {
+                const file = await rpc('estratto_elimina', { eid: e.id });
+                if (file) await sb.storage.from(RICEVUTE).remove([file]);
+                est = await rpc('estratti_elenco');
+                disegnaElenco();
+              } catch (x) { errore(x); }
+            }, 'neg')));
+      });
+      metti(corpo,
+        socs.map(soc => el('p', { class: 'spiega', style: 'margin:0 0 8px' },
+          T.ec_spiega(nomeSocieta(soc), soldi(soglie[soc], VALUTA_SOCIETA[soc] || 'USD')))),
+        el('p', { class: 'avviso-riga info', style: 'margin:0 0 12px' }, T.ec_privacy),
+        el('div', { class: 'azioni-modulo', style: 'margin:0' },
+          el('button', { class: 'btn primary', type: 'button', onclick: () => scegli.click() }, T.ec_scegli_file),
+          el('span', { class: 'spiega', style: 'margin:0' }, T.ec_formati), scegli),
+        coda,
+        el('h3', { style: 'margin-top:18px' }, T.ec_elenco),
+        tabella([T.ec_estratto, T.ec_periodo, T.ec_movimenti, ''], righe, T.ec_nessuno));
+    }
+
+    // le righe di un estratto: si spuntano quelle di lavoro, con categoria e motivo
+    async function righeEstratto(e) {
+      try { elencoNote = await rpc('note_elenco', { solo: 'mie' }); } catch (x) { errore(x); return; }
+      const aperte = elencoNote.filter(x => aperta(x) && socs.includes(x.societa));
+      const pred = aperte.find(x => x.id === notaPreferita) || aperte.find(x => leggiNota(x.societa) === x.id)
+        || aperte.find(x => x.stato === 'bozza') || null;
+      const sceltaNota = el('select', {},
+        aperte.length ? el('optgroup', { label: T.note_aperte }, aperte.map(x =>
+          el('option', { value: x.id, selected: !!pred && x.id === pred.id }, etichettaNota(x)))) : null,
+        el('optgroup', { label: T.nuova_nota }, socs.map((s, i) =>
+          el('option', { value: 'nuova:' + s, selected: !pred && i === 0 }, T.nuova_nota_in(nomeSocieta(s))))));
+      const notaScelta = () => {
+        const v = sceltaNota.value;
+        if (v.startsWith('nuova:')) return { societa: v.slice(6), valuta: VALUTA_SOCIETA[v.slice(6)] || 'USD' };
+        return aperte.find(x => x.id === v);
+      };
+      const pagamento = el('select', {}, ['carta_personale', 'carta_aziendale'].map(p => el('option', { value: p }, T['pag_' + p])));
+      const commessa = elencoCommesse.some(c => c.attiva) ? selectCommessa('') : null;
+      const fatte = new Map((e.importate || []).map(i => [Number(i.riga), i]));
+      const valutaDi = m => String(m.valuta || e.valuta || '').toUpperCase();
+      // importo e valuta che avrà la spesa, come in hr.spese_da_estratto: l'importo originale se è già
+      // nella valuta della nota (carta in euro, spesa in dollari), altrimenti l'addebito col cambio
+      const importoPer = (m, vn) => (String(m.valuta_originale || '').toUpperCase() === vn && Number(m.importo_originale) > 0
+        ? { imp: Number(m.importo_originale), val: vn } : { imp: Number(m.importo), val: valutaDi(m) || vn });
+      const cambiStimati = {};   // per l'etichetta «servirà la ricevuta» basta un cambio per valuta
+      const msg = el('p', { class: 'msg', role: 'status' });
+      const voci = (e.movimenti || []).map(m => {
+        const fatta = fatte.get(Number(m.riga));
+        const valida = !m.accredito && Number(m.importo) > 0 && /^\d{4}-\d{2}-\d{2}$/.test(m.data || '');
+        const spenta = !!fatta || !valida;
+        const v = { m, fatta, valida,
+          spunta: el('input', { type: 'checkbox', disabled: spenta, 'aria-label': `${data(m.data)} ${m.descrizione || ''}` }),
+          cat: el('select', { disabled: spenta, 'aria-label': T.categoria },
+            CATEGORIE_SPESA.filter(c => c !== 'chilometri').map(c =>
+              el('option', { value: c, selected: c === (CATEGORIE_SPESA.includes(m.categoria) && m.categoria !== 'chilometri' ? m.categoria : 'altro') },
+                nomeCategoria(c)))),
+          motivo: el('input', { type: 'text', maxlength: '300', disabled: spenta, placeholder: T.ec_motivo_ph, 'aria-label': T.motivo }),
+          stato: el('span', { class: 'ec-stato' }) };
+        const orig = m.valuta_originale && Number(m.importo_originale) > 0 && String(m.valuta_originale).toUpperCase() !== valutaDi(m)
+          ? T.ec_pagati(soldi(m.importo_originale, String(m.valuta_originale).toUpperCase())) : null;
+        v.riga = el('div', { class: 'ec-mov' + (spenta ? ' spenta' : '') },
+          el('label', { class: 'ec-spunta' }, v.spunta),
+          el('div', { class: 'ec-desc' }, el('strong', {}, m.descrizione || '–'),
+            el('span', { class: 'sotto' }, [data(m.data), m.luogo, m.paese].filter(Boolean).join(' · '))),
+          el('div', { class: 'ec-importo' }, el('div', { class: 'importo' }, m.importo != null ? soldi(m.importo, valutaDi(m) || 'USD') : '–'),
+            orig ? el('span', { class: 'sotto' }, orig) : null),
+          el('div', { class: 'ec-campi' }, v.cat, v.motivo, v.stato));
+        // scrivere il motivo spunta la riga; spuntarla porta sul motivo
+        v.motivo.addEventListener('input', () => { if (v.motivo.value.trim()) v.spunta.checked = true; v.motivo.classList.remove('manca'); conta(); });
+        v.spunta.addEventListener('change', () => { conta(); if (v.spunta.checked && !v.motivo.value) v.motivo.focus(); });
+        v.cat.addEventListener('change', etichette);
+        return v;
+      });
+      async function etichette() {
+        const n = notaScelta();
+        const vn = n.valuta, soglia = Number(soglie[n.societa]);
+        for (const v of voci) {
+          if (v.fatta) { metti(v.stato, el('span', { class: 'chip info' }, T.ec_importata(v.fatta.numero))); continue; }
+          if (!v.valida) { metti(v.stato, v.m.accredito ? el('span', { class: 'chip info' }, T.ec_accredito) : null); continue; }
+          const { imp, val } = importoPer(v.m, vn);
+          let inNota = val === vn ? imp : null;
+          if (inNota == null) {
+            const k = val + '>' + vn;
+            if (!(k in cambiStimati)) cambiStimati[k] = cambioBce(e.al || oggi(), val, vn);
+            const c = await cambiStimati[k];
+            if (c && c.cambio) inNota = imp * c.cambio;
+          }
+          const serve = v.cat.value === 'hotel' || (inNota != null && inNota >= soglia);
+          metti(v.stato, serve ? el('span', { class: 'chip neg' }, T.ec_serve) : null);
+        }
+      }
+      const invia = el('button', { class: 'btn primary', type: 'button', disabled: true, onclick: () => aggiungi() }, T.ec_aggiungi(0));
+      function conta() {
+        const k = voci.filter(v => v.spunta.checked).length;
+        invia.textContent = T.ec_aggiungi(k);
+        invia.disabled = !k;
+      }
+      async function aggiungi() {
+        const scelte = voci.filter(v => v.spunta.checked);
+        voci.forEach(v => v.motivo.classList.remove('manca'));
+        if (!scelte.length) { msg.textContent = T.ec_nessuna_scelta; msg.className = 'msg err'; return; }
+        const senza = scelte.filter(v => !v.motivo.value.trim());
+        if (senza.length) {
+          senza.forEach(v => v.motivo.classList.add('manca'));
+          senza[0].motivo.focus();
+          msg.textContent = T.ec_mancano_motivi; msg.className = 'msg err';
+          return;
+        }
+        invia.disabled = true; msg.textContent = T.verifico; msg.className = 'msg';
+        try {
+          let n = notaScelta();
+          const righe = [];
+          for (const v of scelte) {
+            const r = { riga: v.m.riga, categoria: v.cat.value, descrizione: v.motivo.value.trim(),
+              commessa_id: (commessa && commessa.value) || null };
+            // il cambio del giorno della spesa, prima di creare la nota: se manca non resta una nota vuota
+            const { val } = importoPer(v.m, n.valuta);
+            if (val !== n.valuta) {
+              const c = await cambioBce(v.m.data, val, n.valuta);
+              if (!c || !(c.cambio > 0)) {
+                v.motivo.classList.add('manca');
+                throw Object.assign(new Error('cambio_mancante'), { testo: T.ec_cambio_riga(data(v.m.data), val) });
+              }
+              r.cambio = c.cambio; r.cambio_fonte = c.fonte;
+            }
+            righe.push(r);
+          }
+          if (!n.id) n = await notaNuova(n.societa);
+          await rpc('spese_da_estratto', { nid: n.id, eid: e.id, righe, pagamento: pagamento.value });
+          ricordaNota(n.societa, n.id);
+          avviso(T.ec_aggiunte(righe.length));
+          chiudiPannello();
+          await mostraSezione();
+          await apriNota(n.id);
+        } catch (x) {
+          msg.textContent = x.testo || messaggioErrore(x); msg.className = 'msg err';
+          invia.disabled = false;
+        }
+      }
+      const tutte = valore => () => {
+        voci.forEach(v => { if (!v.spunta.disabled) v.spunta.checked = valore; });
+        conta();
+      };
+      sceltaNota.addEventListener('change', etichette);
+      metti(corpo,
+        el('div', { style: 'margin:0 0 10px' }, el('button', { class: 'btn piccolo', type: 'button', onclick: disegnaElenco }, T.ec_torna)),
+        el('p', { style: 'margin:0' }, el('strong', {}, e.emittente || T.ec_estratto),
+          ' · ' + [periodoEstratto(e), e.titolare].filter(Boolean).join(' · ')),
+        e.dubbi ? el('p', { class: 'avviso-riga' }, `${T.dubbi}: ${e.dubbi}`) : null,
+        el('div', { class: 'modulo', style: 'margin-top:10px' }, campo(T.ec_in_nota, sceltaNota), campo(T.pagato_con, pagamento),
+          commessa ? campo(T.commessa, commessa) : null),
+        el('p', { class: 'spiega', style: 'margin:12px 0 6px' }, T.ec_scegli_spiega),
+        el('div', { class: 'azioni-modulo', style: 'margin:0 0 4px' },
+          el('button', { class: 'btn piccolo', type: 'button', onclick: tutte(true) }, T.ec_tutte),
+          el('button', { class: 'btn piccolo', type: 'button', onclick: tutte(false) }, T.ec_nessuna)),
+        el('div', { class: 'ec-movimenti' }, voci.map(v => v.riga)),
+        el('div', { class: 'azioni-modulo' }, invia, msg));
+      pannello.scrollTop = 0;
+      etichette();
+    }
+
+    disegnaElenco();
+  }
+
   // -------------------------------------------------------- una nota
   async function apriRicevuta(percorso) {
     const w = window.open('', '_blank');
@@ -1803,19 +2044,29 @@
     } catch (e) { if (w) w.close(); errore(e); }
   }
   // miniatura della ricevuta (solo immagini; i PDF hanno un'etichetta)
+  // (una spesa dall'estratto conto senza ricevuta apre l'estratto; «+n» = altri file della spesa)
   function miniatura(s) {
-    if (!s.ricevuta) return el('div', { class: 'mini vuota' }, s.categoria === 'chilometri' ? 'km' : T.senza_ricevuta_txt);
+    if (!s.ricevuta) {
+      if (s.estratto) return el('button', { class: 'mini estratto', type: 'button', title: T.apri_estratto, 'aria-label': T.apri_estratto,
+        onclick: () => apriRicevuta(s.estratto.file) }, T.estratto_breve);
+      return el('div', { class: 'mini vuota' }, s.categoria === 'chilometri' ? 'km' : T.senza_ricevuta_txt);
+    }
+    const altri = (s.allegati || []).length;
+    const piu = () => (altri ? el('span', { class: 'piu' }, '+' + altri) : null);
     const b = el('button', { class: 'mini', type: 'button', title: T.apri_ricevuta, 'aria-label': T.apri_ricevuta,
-      onclick: () => apriRicevuta(s.ricevuta) }, /\.pdf$/i.test(s.ricevuta) ? 'PDF' : '…');
+      onclick: () => apriRicevuta(s.ricevuta) }, /\.pdf$/i.test(s.ricevuta) ? 'PDF' : '…', piu());
     if (!/\.pdf$/i.test(s.ricevuta)) {
       sb.storage.from(RICEVUTE).download(s.ricevuta).then(({ data: blob }) => {
-        if (blob) metti(b, el('img', { src: URL.createObjectURL(blob), alt: '' }));
+        if (blob) metti(b, el('img', { src: URL.createObjectURL(blob), alt: '' }), piu());
       }).catch(() => {});
     }
     return b;
   }
-  const chipAvviso = a => el('span', { class: 'chip ' + (a === 'da_confermare' ? 'info' : a === 'doppia' || a === 'contanti_italia' ? 'neg' : '') },
-    T['avv_' + a] || a);
+  // tutti i file di una spesa: la ricevuta e gli altri (in commessa_estratto «allegati» sono solo i nomi)
+  const fileDi = s => [s.ricevuta, ...(s.allegati || []).map(a => (a && a.file) || a)].filter(Boolean);
+  const chipAvviso = (a, s) => el('span', { class: 'chip ' + (a === 'da_confermare' ? 'info'
+    : a === 'doppia' || a === 'contanti_italia' || a === 'serve_ricevuta' ? 'neg' : '') },
+    (a === 'diversa_da_ricevuta' && s && s.letta && s.letta.fonte === 'estratto' ? T.avv_diversa_da_estratto : T['avv_' + a]) || a);
 
   async function apriNota(id, opz) {
     opz = opz || {};
@@ -1980,6 +2231,7 @@
             el('span', { class: 'sotto' }, [data(s.data), nomeCategoria(s.categoria),
               s.categoria === 'chilometri' ? `${num(s.km)} ${s.unita || 'km'} · ${s.partenza || ''} → ${s.arrivo || ''}` : s.esercente,
               s.paese, s.pagato_con && s.categoria !== 'chilometri' ? T['pag_' + s.pagato_con] : null].filter(Boolean).join(' · ')),
+            s.estratto ? el('span', { class: 'sotto' }, T.da_estratto(s.estratto.emittente, s.estratto.riga)) : null,
             (s.ospiti_interni || s.ospiti_esterni || s.cliente) ? el('span', { class: 'sotto' },
               [s.ospiti_interni ? `${T.ospiti_interni}: ${s.ospiti_interni}` : null,
                s.ospiti_esterni ? `${T.ospiti_esterni}: ${s.ospiti_esterni}` : null,
@@ -1987,7 +2239,7 @@
             s.commessa ? el('span', { class: 'sotto' }, `${T.commessa}: ${s.commessa}` + (s.rifatturabile ? '' : ` · ${T.non_rifatturabile}`)) : null,
             s.iva_righe || s.importo_esente ? el('span', { class: 'sotto' }, `${T.iva_col} ${ivaTesto(s.iva_righe, s.valuta, s.importo_esente)}`)
               : s.iva != null ? el('span', { class: 'sotto' }, `${T.iva_col} ${soldi(s.iva, s.valuta)}`) : null,
-            el('div', {}, (s.avvisi || []).map(chipAvviso)),
+            el('div', {}, (s.avvisi || []).map(a => chipAvviso(a, s))),
             s.commento ? el('p', { class: 'commento' }, (s.da_correggere ? T.da_correggere_txt + ': ' : '') + s.commento) : null),
           el('div', { class: 'destra' },
             el('div', { class: 'importo' }, importi[0]), importi[1] ? el('span', { class: 'sotto' }, '= ' + importi[1]) : null,
@@ -2020,7 +2272,8 @@
               n.modificabile ? conConferma(T.togli_spesa, T.conferma_togli_spesa, async () => {
                 try {
                   const ric = await rpc('spesa_togli', { sid: s.id });
-                  if (ric) await sb.storage.from(RICEVUTE).remove([ric]);
+                  const via = [ric, ...fileDi(s).slice(1)].filter(Boolean);
+                  if (via.length) await sb.storage.from(RICEVUTE).remove(via);
                   await aggiorna();
                 } catch (e) { errore(e); }
               }, 'neg') : null,
@@ -2098,6 +2351,7 @@
 
   function moduloSpesa(n, s, veicoli, dopo, chiudi) {
     let l = s.letta || null, lettaNuova = null;
+    let fileSpesa = fileDi(s), fileCambiati = false;
     // IVA per aliquota: una riga per aliquota (imponibile e imposta); l'IVA totale ne è la somma
     let righe = (s.iva_righe || []).map(r => Object.assign({}, r));
     const boxIva = el('div', { class: 'iva-righe largo' });
@@ -2168,15 +2422,25 @@
       }
       // gli stessi controlli che vedrà chi approva, mentre si compila
       const a = [];
+      const diversa = l && l.fonte === 'estratto' ? T.diversa_estratto_spiega : T.diversa_spiega;
       if (km && !veicoli.length) a.push(['neg', T.serve_veicolo]);
       if (!km && f.pagato.value === 'contanti' && paeseSocieta(n.societa_id) === 'IT'
           && (f.paese.value || '').toUpperCase() === 'IT' && TRACCIABILI_IT.includes(cat)) a.push(['neg', T.contanti_italia_spiega]);
       if (f.pagato.value === 'carta_aziendale') a.push(['info', T.carta_aziendale_spiega]);
-      if (!km && !s.ricevuta) a.push(['info', T.senza_ricevuta_spiega]);
-      if (l && l.leggibile && l.totale != null && !km && f.importo.value !== '' && Number(f.importo.value) !== l.totale) {
-        a.push(['', T.diversa_spiega(soldi(l.totale, l.valuta || n.valuta))]);
+      if (!km && !fileSpesa.length) {
+        if (s.estratto && s.soglia_ricevuta != null) {
+          // Stati Uniti: sotto la soglia basta la riga dell'estratto; albergo e dalla soglia in su serve la ricevuta
+          const soglia = Number(s.soglia_ricevuta), x = soldi(soglia, n.valuta);
+          const cam = val === n.valuta ? 1 : Number(f.cambio.value || 0);
+          const inNota = f.importo.value !== '' && cam > 0 ? Number(f.importo.value) * cam : null;
+          if (cat === 'hotel' || (inNota != null && inNota >= soglia)) a.push(['neg', T.serve_ricevuta_spiega(x)]);
+          else if (inNota != null) a.push(['info', T.estratto_basta(x)]);
+        } else a.push(['info', T.senza_ricevuta_spiega]);
       }
-      if (l && l.leggibile && l.data && f.data.value && f.data.value !== l.data) a.push(['', T.diversa_spiega(data(l.data))]);
+      if (l && l.leggibile && l.totale != null && !km && f.importo.value !== '' && Number(f.importo.value) !== l.totale) {
+        a.push(['', diversa(soldi(l.totale, l.valuta || n.valuta))]);
+      }
+      if (l && l.leggibile && l.data && f.data.value && f.data.value !== l.data) a.push(['', diversa(data(l.data))]);
       // i conti tornano in uno dei due modi: imponibili diversi per aliquota (IVA europea), oppure più imposte
       // sulla stessa base (Stati Uniti: lo stesso imponibile ripetuto si conta una volta); più la parte esente
       const complete = piene();
@@ -2228,6 +2492,11 @@
     const disegnaLetto = () => {
       letto.hidden = !l;
       if (!l) return;
+      if (l.fonte === 'estratto') {
+        metti(letto, el('strong', {}, T.letto_estratto), ' ' + [data(l.data), l.esercente,
+          l.totale != null ? soldi(l.totale, l.valuta || n.valuta) : null].filter(Boolean).join(' · '));
+        return;
+      }
       metti(letto, ...[el('strong', {}, l.leggibile ? T.letto : T.non_letto),
         l.leggibile ? ' ' + [data(l.data), l.ora, l.esercente, l.totale != null ? soldi(l.totale, l.valuta || n.valuta) : null,
           (l.righe_iva && l.righe_iva.length) || l.esente ? `${T.iva_col} ${ivaTesto(l.righe_iva, l.valuta || n.valuta, l.esente)}` : null]
@@ -2235,10 +2504,11 @@
         l.dubbi ? el('span', { class: 'sotto attenzione' }, `${T.dubbi}: ${l.dubbi}`) : null].filter(Boolean));
     };
     // rileggere la ricevuta (dopo un miglioramento della lettura, o se la prima volta è andata male)
-    const rileggi = s.ricevuta ? el('button', { class: 'btn', type: 'button', onclick: async () => {
+    const rileggi = s.id ? el('button', { class: 'btn', type: 'button', hidden: !s.ricevuta, onclick: async () => {
+      if (!fileSpesa.length) return;
       rileggi.disabled = true; msg.textContent = T.leggo; msg.className = 'msg';
       try {
-        const r = await funzione('leggi_ricevuta', { azione: 'leggi', percorso: s.ricevuta });
+        const r = await funzione('leggi_ricevuta', { azione: 'leggi', percorso: fileSpesa[0] });
         l = lettaNuova = r.letta;
         if (l.leggibile) {
           const metti = (campo_, v) => { if (v != null && v !== '') campo_.value = v; };
@@ -2257,17 +2527,80 @@
       } catch (x) { msg.textContent = messaggioErrore(x); msg.className = 'msg err'; }
       finally { rileggi.disabled = false; }
     } }, T.rileggi) : null;
+    // i file della spesa: la ricevuta e gli altri (più pagine o foglietti, migrazione 24). Si aggiungono e
+    // si tolgono subito, senza «Conferma la spesa»; il primo è la ricevuta (togliendolo, il secondo ne
+    // prende il posto, come in hr.spesa_file_togli)
     const anteprima = el('div', { class: 'anteprima-box' });
-    if (s.ricevuta) {
-      if (/\.pdf$/i.test(s.ricevuta)) {
-        anteprima.append(el('button', { class: 'btn', type: 'button', onclick: () => apriRicevuta(s.ricevuta) }, T.apri_ricevuta));
-      } else {
-        sb.storage.from(RICEVUTE).download(s.ricevuta).then(({ data: blob }) => {
-          if (blob) anteprima.append(el('img', { class: 'anteprima-ricevuta', src: URL.createObjectURL(blob), alt: T.ricevuta,
-            onclick: () => apriRicevuta(s.ricevuta) }));
-        }).catch(() => {});
+    const scegliFile = el('input', { type: 'file', accept: 'application/pdf,image/*', multiple: true, hidden: true,
+      onchange: e => { const x = Array.from(e.target.files); e.target.value = ''; aggiungiFile(x); } });
+    const disegnaFile = () => {
+      if (rileggi) rileggi.hidden = !fileSpesa.length;
+      const voci = fileSpesa.map((file, i) => {
+        const nome = i ? T.file_n(i + 1) : T.ricevuta;
+        let vista;
+        if (/\.pdf$/i.test(file)) {
+          vista = el('button', { class: 'btn', type: 'button', onclick: () => apriRicevuta(file) }, i ? `PDF · ${nome}` : T.apri_ricevuta);
+        } else {
+          vista = el('img', { class: 'anteprima-ricevuta', alt: nome, title: nome, onclick: () => apriRicevuta(file) });
+          sb.storage.from(RICEVUTE).download(file).then(({ data: blob }) => { if (blob) vista.src = URL.createObjectURL(blob); }).catch(() => {});
+        }
+        return el('div', { class: 'file-spesa' }, vista,
+          s.id ? conConferma(T.togli, T.conferma_togli_file, async () => {
+            try {
+              const via = await rpc('spesa_file_togli', { sid: s.id, percorso: file });
+              if (via) await sb.storage.from(RICEVUTE).remove([via]).catch(() => {});
+              fileSpesa = fileSpesa.filter(x => x !== file);
+              fileCambiati = true;
+              disegnaFile(); aggiorna();
+            } catch (x) { msg.textContent = messaggioErrore(x); msg.className = 'msg err'; }
+          }, 'neg') : null);
+      });
+      metti(anteprima, voci,
+        s.estratto && !fileSpesa.length ? el('button', { class: 'btn', type: 'button', onclick: () => apriRicevuta(s.estratto.file) }, T.apri_estratto) : null,
+        s.id && f.categoria.value !== 'chilometri' && fileSpesa.length < 10 ? el('div', { class: 'file-aggiungi' },
+          el('div', { class: 'azioni-modulo', style: 'margin:0' },
+            el('button', { class: 'btn piccolo', type: 'button', onclick: () => scegliFile.click() }, T.aggiungi_file),
+            el('button', { class: 'btn piccolo', type: 'button', onclick: () => apriFotocamera(aggiungiFile) }, T.scatta)),
+          el('span', { class: 'aiuto' }, T.file_spiega), scegliFile) : null);
+    };
+    // le foto passano dal ritaglio, che chiude questo pannello: in quel caso la nota si riapre su questa spesa
+    const aggiungiFile = async files => {
+      if (!files || !files.length) return;
+      const pronti = await controllaFoto(files);
+      const aperto = () => document.body.contains(form);
+      if (!pronti || !pronti.length) { if (!aperto()) apriNota(n.id, { spesa: s.id }); return; }
+      msg.textContent = T.carico_file; msg.className = 'msg';
+      let sbaglio = null;
+      for (const file of pronti) {
+        let percorso = null;
+        try {
+          if (file.size > 30 * 1024 * 1024) throw new Error('file_troppo_grande');
+          const p = await preparaFile(file);
+          if (p.blob.size > 10 * 1024 * 1024) throw new Error('file_troppo_grande');
+          const imp = await impronta(p.blob);
+          const nome = `${profilo.persona.id}/${oggi().replace(/-/g, '')}-${casuale()}.${p.est}`;
+          const { error } = await sb.storage.from(RICEVUTE).upload(nome, p.blob, { contentType: p.tipo, upsert: false });
+          if (error) throw error;
+          percorso = nome;
+          await rpc('spesa_allega', { sid: s.id, percorso, imp });
+          fileSpesa.push(percorso);
+          fileCambiati = true;
+          percorso = null;
+        } catch (x) {
+          if (percorso) await sb.storage.from(RICEVUTE).remove([percorso]).catch(() => {});
+          sbaglio = x;
+          if (x.message === 'troppi_file') break;
+        }
       }
-    }
+      if (!aperto()) {
+        await apriNota(n.id, { spesa: s.id });
+        if (sbaglio) errore(sbaglio); else avviso(T.file_aggiunto);
+        return;
+      }
+      disegnaFile(); aggiorna();
+      msg.textContent = sbaglio ? messaggioErrore(sbaglio) : T.file_aggiunto;
+      msg.className = 'msg ' + (sbaglio ? 'err' : 'ok');
+    };
     const invia = el('button', { class: 'btn primary', type: 'submit' }, T.conferma_spesa);
     const form = el('form', { class: 'card evidenza', onsubmit: async e => {
       e.preventDefault();
@@ -2316,9 +2649,11 @@
       el('datalist', { id: 'lista-paesi' }, PAESI.map(p => el('option', { value: p }))),
       el('datalist', { id: 'lista-valute' }, VALUTE.map(v => el('option', { value: v }))),
       el('div', { class: 'azioni-modulo' }, invia, rileggi,
-        el('button', { class: 'btn', type: 'button', onclick: chiudi }, T.annulla), msg));
+        el('button', { class: 'btn', type: 'button', onclick: () => (fileCambiati ? apriNota(n.id) : chiudi()) }, T.annulla), msg));
     disegnaIva();
     disegnaLetto();
+    disegnaFile();
+    f.categoria.addEventListener('change', disegnaFile);
     form.addEventListener('input', e => { const c = e.target.closest('.campo'); if (c) c.classList.remove('manca'); });
     form.addEventListener('change', e => { const c = e.target.closest('.campo'); if (c) c.classList.remove('manca'); });
     aggiorna();
@@ -2361,7 +2696,7 @@
     const tot = n.spese.reduce((a, s) => a + Number(s.importo_nota || 0), 0);
     const rimb = n.spese.filter(s => s.rimborsabile).reduce((a, s) => a + Number(s.importo_nota || 0), 0);
     const righe = n.spese.map(s => `<tr><td>${esc(data(s.data))}</td><td>${esc(nomeCategoria(s.categoria))}</td>
-      <td>${esc(s.descrizione)}<br><small>${esc(s.categoria === 'chilometri' ? `${num(s.km)} ${s.unita || 'km'} · ${s.partenza} → ${s.arrivo}` : s.esercente || '')}</small>${s.iva_righe || s.importo_esente ? `<br><small>${esc(T.iva_col + ' ' + ivaTesto(s.iva_righe, s.valuta, s.importo_esente))}</small>` : ''}</td>
+      <td>${esc(s.descrizione)}<br><small>${esc(s.categoria === 'chilometri' ? `${num(s.km)} ${s.unita || 'km'} · ${s.partenza} → ${s.arrivo}` : s.esercente || '')}</small>${s.estratto ? `<br><small>${esc(T.da_estratto(s.estratto.emittente, s.estratto.riga))}</small>` : ''}${s.iva_righe || s.importo_esente ? `<br><small>${esc(T.iva_col + ' ' + ivaTesto(s.iva_righe, s.valuta, s.importo_esente))}</small>` : ''}</td>
       <td>${esc(s.pagato_con && s.categoria !== 'chilometri' ? T['pag_' + s.pagato_con] : '')}</td>
       <td style="text-align:right">${esc(soldi(s.importo, s.valuta))}${s.valuta !== n.valuta ? `<br><small>${esc(soldi(s.importo_nota, n.valuta))}</small>` : ''}</td></tr>`).join('');
     w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${esc(T.nota_n(n.numero))}</title>
@@ -2374,8 +2709,20 @@
       <table><thead><tr><th>${esc(T.data_spesa)}</th><th>${esc(T.categoria)}</th><th>${esc(T.motivo)}</th><th>${esc(T.pagato_con)}</th><th style="text-align:right">${esc(T.importo)}</th></tr></thead>
       <tbody>${righe}</tbody></table><div id="ricevute"></div></body></html>`);
     w.document.close();
-    await ricevuteNelFoglio(w, n.spese.filter(x => x.ricevuta).map(x => ({ ricevuta: x.ricevuta, titolo: `${data(x.data)} · ${x.descrizione || ''}` })));
+    // tutti i file di ogni spesa, poi una volta ciascuno gli estratti conto da cui vengono delle spese
+    const voci = vociFile(n.spese);
+    const estratti = new Map(n.spese.filter(x => x.estratto).map(x => [x.estratto.file, x.estratto]));
+    for (const [file, e] of estratti) {
+      voci.push({ ricevuta: file, titolo: [T.ec_titolo, e.emittente, e.dal || e.al ? T.dal_al(data(e.dal || e.al), data(e.al || e.dal)) : null]
+        .filter(Boolean).join(' · ') });
+    }
+    await ricevuteNelFoglio(w, voci);
   }
+  // le voci per ricevuteNelFoglio: ogni file di ogni spesa («1/3», «2/3»… se sono più d'uno)
+  const vociFile = spese => spese.flatMap(x => {
+    const files = fileDi(x), t = `${data(x.data)} · ${x.descrizione || ''}`;
+    return files.map((f, i) => ({ ricevuta: f, titolo: files.length > 1 ? `${t} (${i + 1}/${files.length})` : t }));
+  });
 
   // Le ricevute nel foglio da stampare: le foto come sono, i PDF pagina per pagina
   // (pdf.js di Mozilla, in vendor/, caricato solo qui). Una ricevuta che non si
@@ -2659,7 +3006,8 @@
       <p class="tot"><strong>${esc(T.totale)}: ${esc(soldi(totale, c.valuta))}</strong></p>
       <p><small>${esc(T.cambi_nota)}</small></p><div id="ricevute"></div></body></html>`);
     w.document.close();
-    await ricevuteNelFoglio(w, righe.filter(x => x.ricevuta).map(x => ({ ricevuta: x.ricevuta, titolo: `${data(x.data)} · ${x.descrizione || ''}` })));
+    // l'estratto conto della carta no: ha anche righe che al cliente non vanno mostrate
+    await ricevuteNelFoglio(w, vociFile(righe));
   }
 
   // ---------------------------------------------- note di tutti (ufficio)

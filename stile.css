@@ -242,6 +242,32 @@ select.filtro{width:auto; max-width:100%; min-width:0; text-overflow:ellipsis}
 .letto{background:var(--surface-2); border:1px solid var(--line); border-radius:8px; padding:8px 10px; font-size:13px; color:var(--ink-2); margin:0}
 .avviso-riga{margin:4px 0 0; font-size:13px; color:var(--warn)}
 .avviso-riga.neg{color:var(--neg)} .avviso-riga.info{color:var(--muted)}
+.spesa .mini{position:relative}
+.spesa .mini.estratto{font-size:10.5px; line-height:1.2; padding:4px}
+.spesa .mini .piu{position:absolute; right:3px; bottom:3px; background:var(--ink); color:var(--surface); font-size:10.5px;
+  font-weight:650; border-radius:7px; padding:0 5px; line-height:16px}
+/* i file di una spesa (moduloSpesa) */
+.file-spesa{display:flex; flex-direction:column; align-items:flex-start; gap:4px; margin-bottom:10px}
+.file-spesa .anteprima-ricevuta{margin-top:0; max-height:300px}
+.file-aggiungi{border-top:1px solid var(--line-soft); padding-top:8px}
+.file-aggiungi .aiuto{display:block; font-size:12px; color:var(--faint); margin-top:6px}
+/* righe dell'estratto conto della carta (apriEstratti) */
+.ec-mov{display:grid; grid-template-columns:28px minmax(0,1.3fr) 130px minmax(0,1.6fr); gap:6px 12px; align-items:start;
+  padding:10px 0; border-bottom:1px solid var(--line-soft)}
+.ec-mov:last-child{border-bottom:0}
+.ec-mov.spenta{opacity:.6}
+.ec-spunta{padding-top:2px}
+.ec-spunta input{width:18px; height:18px}
+.ec-desc strong{display:block; overflow-wrap:anywhere}
+.ec-importo{text-align:right; font-variant-numeric:tabular-nums}
+.ec-importo .importo{font-weight:650; white-space:nowrap}
+.ec-campi{display:grid; grid-template-columns:minmax(0,150px) minmax(0,1fr); gap:6px; align-items:center}
+.ec-campi select, .ec-campi input{font:inherit; font-size:13.5px; color:var(--ink); background:var(--surface);
+  border:1px solid var(--line); border-radius:7px; padding:6px 8px; width:100%; min-width:0}
+.ec-campi input.manca{border-color:var(--neg); background:var(--neg-soft)}
+.ec-stato{grid-column:1 / -1}
+.ec-stato:empty{display:none}
+.ec-stato .chip{margin-top:0}
 .camera-video{display:block; width:100%; max-height:60vh; background:#000; border-radius:10px}
 .scatti{display:flex; gap:8px; flex-wrap:wrap; margin-top:10px}
 .scatti img{width:84px; height:84px; object-fit:cover; border-radius:8px; border:1px solid var(--line)}
@@ -258,6 +284,8 @@ select.filtro{width:auto; max-width:100%; min-width:0; text-overflow:ellipsis}
   .spesa .mini{width:56px; height:56px}
   .spesa .destra{grid-column:2; text-align:left}
   .spesa .bottoni{justify-content:flex-start}
+  .ec-mov{grid-template-columns:28px minmax(0,1fr) auto}
+  .ec-campi{grid-column:2 / -1; grid-template-columns:1fr}
 }
 .iva-righe{border:1px solid var(--line); border-radius:8px; padding:8px 10px; background:var(--surface-2)}
 .iva-testa{display:flex; justify-content:space-between; align-items:center; gap:8px; font-size:12.5px; color:var(--muted)}
