@@ -360,7 +360,7 @@
     if (!gestore()) return;
     try {
       const r = await rpc('richieste_elenco', { solo_stato: 'richiesta' });
-      daDecidere = r.filter(x => x.puoi_decidere).length;
+      daDecidere = r.filter(x => x.puoi_decidere || x.puoi_decidere_rinuncia).length;
     } catch (e) { daDecidere = 0; }
     try { noteDaApprovare = (await rpc('note_elenco', { solo: 'da_approvare' })).length; } catch (e) { noteDaApprovare = 0; }
   }
@@ -382,17 +382,42 @@
     }
     parti.push(moduloRichiesta(d.tipi, null, () => mostraSezione()));
 
-    const righe = d.richieste.map(r => el('tr', {},
-      el('td', {}, nomeTipo(r.tipo_id, r.tipo)),
-      el('td', {}, periodo(r)),
-      el('td', { class: 'num' }, quantita(r.durata, r.unita)),
-      el('td', {}, stato(r.stato)),
-      el('td', {}, r.nota_ufficio ? el('span', {}, el('span', { class: 'sotto' }, T.nota_ufficio), r.nota_ufficio) : (r.nota || '')),
-      el('td', { class: 'azioni' }, r.stato === 'richiesta'
-        ? conConferma(T.annulla_richiesta, T.conferma_annulla, async () => {
-            try { await rpc('annulla_richiesta', { rid: r.id }); avviso(T.salvato); mostraSezione(); }
-            catch (e) { errore(e); }
-          }) : null)));
+    // In attesa: «Ritira». Approvata e non ancora iniziata: «Chiedi di rinunciare»
+    // (decide l'ufficio personale, migrazione 21); intanto resta approvata.
+    const righe = [];
+    for (const r of d.richieste) {
+      let azione = null, rigaRinuncia = null;
+      if (r.stato === 'richiesta') {
+        azione = conConferma(T.ritira_richiesta, T.conferma_ritira_richiesta, async () => {
+          try { await rpc('annulla_richiesta', { rid: r.id }); avviso(T.richiesta_ritirata); mostraSezione(); }
+          catch (e) { errore(e); }
+        });
+      } else if (r.stato === 'approvata' && !r.rinuncia_chiesta_il && r.dal > oggi()) {
+        const motivo = el('input', { type: 'text', maxlength: '300', placeholder: T.motivo_rinuncia, 'aria-label': T.motivo_rinuncia });
+        const invia = el('button', { class: 'btn piccolo', type: 'button' }, T.invia_rinuncia);
+        invia.addEventListener('click', async () => {
+          invia.disabled = true;
+          try {
+            await rpc('chiedi_rinuncia', { rid: r.id, motivo: motivo.value.trim() || null });
+            avviso(T.rinuncia_inviata); mostraSezione();
+          } catch (e) { errore(e); invia.disabled = false; }
+        });
+        rigaRinuncia = el('tr', { hidden: true }, el('td', { colspan: '6' },
+          el('div', { class: 'azioni-modulo' }, el('label', { class: 'campo', style: 'flex:1' }, motivo), invia,
+            el('button', { class: 'btn piccolo', type: 'button', onclick: () => { rigaRinuncia.hidden = true; } }, T.chiudi))));
+        azione = el('button', { class: 'btn piccolo', type: 'button',
+          onclick: () => { rigaRinuncia.hidden = false; motivo.focus(); } }, T.chiedi_rinuncia);
+      }
+      righe.push(el('tr', {},
+        el('td', {}, nomeTipo(r.tipo_id, r.tipo)),
+        el('td', {}, periodo(r)),
+        el('td', { class: 'num' }, quantita(r.durata, r.unita)),
+        el('td', {}, stato(r.stato), r.stato === 'approvata' && r.rinuncia_chiesta_il
+          ? el('span', { class: 'sotto' }, T.rinuncia_chiesta(data(r.rinuncia_chiesta_il))) : null),
+        el('td', {}, r.nota_ufficio ? el('span', {}, el('span', { class: 'sotto' }, T.nota_ufficio), r.nota_ufficio) : (r.nota || '')),
+        el('td', { class: 'azioni' }, azione)));
+      if (rigaRinuncia) righe.push(rigaRinuncia);
+    }
     parti.push(el('div', { class: 'card' }, el('h2', {}, T.le_mie_richieste),
       tabella([T.tipo, T.periodo, { t: T.quanto, c: 'num' }, T.stato, T.nota_ufficio, ''], righe)));
     metti(main, ...parti);
@@ -549,23 +574,48 @@
     const leggiSolo = !gestore();
     const righe = [];
     for (const q of r) {
-      const motivo = el('input', { type: 'text', maxlength: '300', placeholder: T.motivo_rifiuto, 'aria-label': T.motivo_rifiuto });
+      // una riga sotto per il motivo, usata da «Rifiuta», «Rifiuta la rinuncia» e
+      // «Annulla per errore»: cambiano il testo d'aiuto e il pulsante
+      const motivo = el('input', { type: 'text', maxlength: '300' });
+      const esegui = el('button', { class: 'btn piccolo neg', type: 'button' });
+      let azioneMotivo = null;
+      esegui.addEventListener('click', () => azioneMotivo && azioneMotivo(motivo.value.trim()));
       const rigaMotivo = el('tr', { hidden: true }, el('td', { colspan: '8' },
-        el('div', { class: 'azioni-modulo' }, el('label', { class: 'campo', style: 'flex:1' }, motivo),
-          el('button', { class: 'btn piccolo neg', type: 'button', onclick: () => decidi(q, 'rifiutata', motivo.value) }, T.rifiuta),
-          el('button', { class: 'btn piccolo', type: 'button', onclick: () => { rigaMotivo.hidden = true; } }, T.annulla))));
+        el('div', { class: 'azioni-modulo' }, el('label', { class: 'campo', style: 'flex:1' }, motivo), esegui,
+          el('button', { class: 'btn piccolo', type: 'button', onclick: () => { rigaMotivo.hidden = true; } }, T.chiudi))));
+      const chiediMotivo = (aiuto, etichetta, azione) => () => {
+        motivo.placeholder = aiuto; motivo.setAttribute('aria-label', aiuto);
+        esegui.textContent = etichetta; azioneMotivo = azione;
+        rigaMotivo.hidden = false; motivo.focus();
+      };
+      let azioni = null;
+      if (q.puoi_decidere) {
+        azioni = [
+          el('button', { class: 'btn piccolo pos', type: 'button', onclick: () => decidi(q, 'approvata') }, T.approva),
+          el('button', { class: 'btn piccolo neg', type: 'button',
+            onclick: chiediMotivo(T.motivo_rifiuto, T.rifiuta, m => decidi(q, 'rifiutata', m)) }, T.rifiuta)];
+      } else if (q.puoi_decidere_rinuncia) {
+        azioni = [
+          el('button', { class: 'btn piccolo pos', type: 'button', onclick: () => decidiRinuncia(q, true) }, T.accetta_rinuncia),
+          el('button', { class: 'btn piccolo neg', type: 'button',
+            onclick: chiediMotivo(T.motivo_obbligatorio, T.rifiuta_rinuncia, m => decidiRinuncia(q, false, m)) }, T.rifiuta_rinuncia)];
+      } else if (q.puoi_annullare) {
+        azioni = el('button', { class: 'btn piccolo', type: 'button',
+          onclick: chiediMotivo(T.motivo_obbligatorio, T.conferma_annullamento, m => annullaApprovata(q, m)) }, T.annulla_errore);
+      }
       righe.push(el('tr', {},
         el('td', {}, q.persona, el('span', { class: 'sotto' }, [nomeSocieta(q.societa), q.mia ? T.richiesta_tua : null].filter(Boolean).join(' · '))),
         el('td', {}, nomeTipo(q.tipo_id, q.tipo), q.protocollo ? el('span', { class: 'sotto' }, `${T.protocollo}: ${q.protocollo}`) : null),
         el('td', {}, periodo(q)),
         el('td', { class: 'num' }, quantita(q.durata, q.unita)),
         el('td', { class: 'num' }, q.disponibile != null ? quantita(q.disponibile, q.unita) : ''),
-        el('td', {}, stato(q.stato), q.deciso_da ? el('span', { class: 'sotto' }, q.deciso_da) : null),
-        el('td', {}, q.nota || '', q.nota_ufficio ? el('span', { class: 'sotto' }, q.nota_ufficio) : null),
-        el('td', { class: 'azioni' }, q.puoi_decidere ? [
-          el('button', { class: 'btn piccolo pos', type: 'button', onclick: () => decidi(q, 'approvata') }, T.approva),
-          el('button', { class: 'btn piccolo neg', type: 'button', onclick: () => { rigaMotivo.hidden = false; motivo.focus(); } }, T.rifiuta),
-        ] : null)));
+        el('td', {}, stato(q.stato), q.deciso_da ? el('span', { class: 'sotto' }, q.deciso_da) : null,
+          q.stato === 'approvata' && q.rinuncia_chiesta_il
+            ? el('span', { class: 'sotto attenzione' }, T.rinuncia_chiesta(data(q.rinuncia_chiesta_il))) : null),
+        el('td', {}, q.nota || '',
+          q.stato === 'approvata' && q.rinuncia_motivo ? el('span', { class: 'sotto' }, `${T.motivo_della_rinuncia}: ${q.rinuncia_motivo}`) : null,
+          q.nota_ufficio ? el('span', { class: 'sotto' }, q.nota_ufficio) : null),
+        el('td', { class: 'azioni' }, azioni)));
       righe.push(rigaMotivo);
     }
     metti(main, 
@@ -584,6 +634,26 @@
       await rpc('decidi_richiesta', { rid: q.id, esito, motivo: motivo || null });
       avviso(T.decisa(T['stato_' + esito]));
       await contaDaDecidere();
+      mostraSezione();
+    } catch (e) { errore(e); }
+  }
+  // rinuncia a un'assenza approvata: accettata diventa annullata; rifiutata
+  // resta approvata, con il motivo (obbligatorio) nella nota dell'ufficio
+  async function decidiRinuncia(q, accetta, motivo) {
+    if (!accetta && !motivo) { avviso(T.err_motivo_mancante, true); return; }
+    try {
+      await rpc('decidi_rinuncia', { rid: q.id, accetta, motivo: motivo || null });
+      avviso(accetta ? T.rinuncia_accettata : T.rinuncia_rifiutata);
+      await contaDaDecidere();
+      mostraSezione();
+    } catch (e) { errore(e); }
+  }
+  // l'ufficio personale annulla un'assenza già approvata, per correggere un errore
+  async function annullaApprovata(q, motivo) {
+    if (!motivo) { avviso(T.err_motivo_mancante, true); return; }
+    try {
+      await rpc('annulla_richiesta', { rid: q.id, motivo });
+      avviso(T.richiesta_annullata);
       mostraSezione();
     } catch (e) { errore(e); }
   }
