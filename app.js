@@ -545,7 +545,7 @@
           el('button', { class: 'btn piccolo neg', type: 'button', onclick: () => decidi(q, 'rifiutata', motivo.value) }, T.rifiuta),
           el('button', { class: 'btn piccolo', type: 'button', onclick: () => { rigaMotivo.hidden = true; } }, T.annulla))));
       righe.push(el('tr', {},
-        el('td', {}, q.persona, el('span', { class: 'sotto' }, nomeSocieta(q.societa))),
+        el('td', {}, q.persona, el('span', { class: 'sotto' }, [nomeSocieta(q.societa), q.mia ? T.richiesta_tua : null].filter(Boolean).join(' · '))),
         el('td', {}, q.tipo, q.protocollo ? el('span', { class: 'sotto' }, `${T.protocollo}: ${q.protocollo}`) : null),
         el('td', {}, periodo(q)),
         el('td', { class: 'num' }, quantita(q.durata, q.unita)),
@@ -2024,26 +2024,89 @@
     w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${esc(T.nota_n(n.numero))}</title>
       <style>body{font:12px/1.4 -apple-system,Segoe UI,Arial,sans-serif;color:#111;margin:24px}h1{font-size:18px;margin:0}
       table{border-collapse:collapse;width:100%;margin:14px 0}td,th{border-bottom:1px solid #ddd;padding:5px 6px;text-align:left;vertical-align:top}
-      small{color:#666}.ric{page-break-inside:avoid;margin:18px 0}.ric img{max-width:100%;max-height:900px;border:1px solid #ddd}</style></head><body>
+      small{color:#666}.ric{margin:18px 0}.ric img{display:block;max-width:100%;max-height:900px;margin-top:6px;border:1px solid #ddd;page-break-inside:avoid}</style></head><body>
       <h1>${esc(T.nota_n(n.numero))} · ${esc(n.titolo)}</h1>
       <p>${esc(n.persona)} · ${esc(nomeSocieta(n.societa_id))} · ${esc(T['nota_' + n.stato])}${n.decisa_il ? ' · ' + esc(T.decisione_di(n.decisa_da_nome || '', data(n.decisa_il))) : ''}</p>
       <p><strong>${esc(T.totale)}: ${esc(soldi(tot, n.valuta))}</strong> · ${esc(T.rimborsabile)}: ${esc(soldi(rimb, n.valuta))}</p>
       <table><thead><tr><th>${esc(T.data_spesa)}</th><th>${esc(T.categoria)}</th><th>${esc(T.motivo)}</th><th>${esc(T.pagato_con)}</th><th style="text-align:right">${esc(T.importo)}</th></tr></thead>
       <tbody>${righe}</tbody></table><div id="ricevute"></div></body></html>`);
     w.document.close();
+    await ricevuteNelFoglio(w, n.spese.filter(x => x.ricevuta).map(x => ({ ricevuta: x.ricevuta, titolo: `${data(x.data)} · ${x.descrizione || ''}` })));
+  }
+
+  // Le ricevute nel foglio da stampare: le foto come sono, i PDF pagina per pagina
+  // (pdf.js di Mozilla, in vendor/, caricato solo qui). Una ricevuta che non si
+  // legge resta come riga con l'avviso; poi si apre la finestra di stampa.
+  const PDFJS = 'vendor/pdfjs-6.5.438/';
+  const MAX_PAGINE_RICEVUTA = 10;
+  let pdfjsPronto = null;
+  function caricaPdfjs() {
+    if (!pdfjsPronto) {
+      pdfjsPronto = import(new URL(PDFJS + 'pdf.min.js', location.href).href).then(m => {
+        m.GlobalWorkerOptions.workerSrc = new URL(PDFJS + 'pdf.worker.min.js', location.href).href;
+        return m;
+      });
+      pdfjsPronto.catch(() => { pdfjsPronto = null; });
+    }
+    return pdfjsPronto;
+  }
+  async function paginePdf(blob) {
+    const pdfjs = await caricaPdfjs();
+    const caricamento = pdfjs.getDocument({ data: new Uint8Array(await blob.arrayBuffer()),
+      wasmUrl: new URL(PDFJS + 'wasm/', location.href).href, enableXfa: false });
+    try {
+      const doc = await caricamento.promise;
+      const pagine = [];
+      for (let i = 1; i <= Math.min(doc.numPages, MAX_PAGINE_RICEVUTA); i++) {
+        const pg = await doc.getPage(i);
+        const base = pg.getViewport({ scale: 1 });
+        const vp = pg.getViewport({ scale: Math.min(2.5, 1600 / Math.max(base.width, 1)) });
+        const cv = document.createElement('canvas');
+        cv.width = Math.ceil(vp.width); cv.height = Math.ceil(vp.height);
+        const ctx = cv.getContext('2d');
+        ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cv.width, cv.height);
+        // canvasContext: la pagina si disegna qui (non nel worker), così diventa un'immagine
+        await pg.render({ canvasContext: ctx, viewport: vp }).promise;
+        pagine.push(cv.toDataURL('image/jpeg', 0.88));
+        pg.cleanup();
+      }
+      return { pagine, totale: doc.numPages };
+    } finally { caricamento.destroy(); }
+  }
+  async function ricevuteNelFoglio(w, voci) {
     const box = w.document.getElementById('ricevute');
-    for (const s of n.spese.filter(x => x.ricevuta)) {
+    const attesa = w.document.createElement('p');
+    attesa.textContent = T.preparo_ricevute;
+    if (voci.length) box.append(attesa);
+    const immagini = [];
+    for (const v of voci) {
       const d = w.document.createElement('div');
       d.className = 'ric';
-      d.textContent = `${data(s.data)} · ${s.descrizione || ''}`;
-      if (/\.pdf$/i.test(s.ricevuta)) { d.append(` — ${T.pdf_allegato}`); box.append(d); continue; }
+      d.textContent = v.titolo;
       try {
-        const { data: blob } = await sb.storage.from(RICEVUTE).download(s.ricevuta);
-        if (blob) { const img = w.document.createElement('img'); img.src = URL.createObjectURL(blob); d.append(w.document.createElement('br'), img); }
-      } catch (e) { /* la ricevuta resta nell'app */ }
+        const { data: blob, error } = await sb.storage.from(RICEVUTE).download(v.ricevuta);
+        if (error || !blob) throw error || new Error('ricevuta_vuota');
+        const fonti = [];
+        if (/\.pdf$/i.test(v.ricevuta)) {
+          const p = await paginePdf(blob);
+          fonti.push(...p.pagine);
+          if (p.totale > p.pagine.length) d.append(` — ${T.ricevuta_pagine(p.pagine.length, p.totale)}`);
+        } else fonti.push(URL.createObjectURL(blob));
+        for (const f of fonti) {
+          const img = w.document.createElement('img');
+          img.src = f;
+          d.append(w.document.createElement('br'), img);
+          immagini.push(img);
+        }
+      } catch (e) {
+        console.warn('ricevuta non inclusa', e);
+        d.append(` — ${T.ricevuta_non_inclusa}`);
+      }
       box.append(d);
     }
-    setTimeout(() => w.print(), 400);
+    attesa.remove();
+    await Promise.all(immagini.map(i => i.decode().catch(() => {})));
+    if (!w.closed) w.print();
   }
 
   // ------------------------------------------------------------ commesse
@@ -2170,6 +2233,16 @@
           solo_rifatturabili: soloRif.checked });
       } catch (e) { metti(box, el('p', { class: 'vuoto' }, T.carica_errore)); errore(e); return; }
       righe = est.righe;
+      // le spese della commessa che l'estratto non prende: note non inviate, e
+      // (se la spunta è tolta) note inviate ma non ancora approvate
+      let fuori = [];
+      try {
+        fuori = (await rpc('commessa_estratto', { cid: c.id, dal: dal.value || null, al: al.value || null,
+          stati: ['bozza', 'da_correggere', 'inviata'], solo_rifatturabili: soloRif.checked })).righe;
+      } catch (e) { fuori = []; }
+      const inBozza = fuori.filter(r => r.stato !== 'inviata');
+      const daApprov = daApprovare.checked ? [] : fuori.filter(r => r.stato === 'inviata');
+      const noteBozza = [...new Set(inBozza.map(r => r.numero))].sort((a, b) => a - b).map(n => T.nota_n(n)).join(', ');
       for (const r of righe) r.in_commessa = await converti(r);
       const mancanti = righe.filter(r => r.in_commessa == null).length;
       const totale = Math.round(righe.reduce((t, r) => t + (r.in_commessa || 0), 0) * 100) / 100;
@@ -2189,6 +2262,8 @@
       const intest = [T.data_spesa, persone.checked ? T.persona : null, T.motivo, { t: T.importo, c: 'num' },
         { t: T.importo_in(c.valuta), c: 'num' }, T.nota_col, ''].filter(Boolean);
       metti(box, 
+        inBozza.length ? el('p', { class: 'attenzione', role: 'note' }, T.estratto_in_bozza(inBozza.length, noteBozza)) : null,
+        daApprov.length ? el('p', { class: 'attenzione', role: 'note' }, T.estratto_da_approvare(daApprov.length)) : null,
         tabella(intest, tr, T.nessuna_spesa_commessa),
         righe.length ? el('p', { class: 'totale-estratto' }, `${T.totale}: `, el('strong', {}, soldi(totale, c.valuta)),
           mancanti ? el('span', { class: 'attenzione' }, ' · ' + T.righe_senza_cambio(mancanti)) : null) : null,
@@ -2231,7 +2306,7 @@
     w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${esc(T.nota_cliente_titolo(c.codice))}</title>
       <style>body{font:12px/1.4 -apple-system,Segoe UI,Arial,sans-serif;color:#111;margin:28px}h1{font-size:18px;margin:0 0 4px}
       table{border-collapse:collapse;width:100%;margin:16px 0}td,th{border-bottom:1px solid #ddd;padding:5px 6px;text-align:left;vertical-align:top}
-      small{color:#666}.tot{font-size:14px}.ric{page-break-inside:avoid;margin:18px 0}.ric img{max-width:100%;max-height:900px;border:1px solid #ddd}</style></head><body>
+      small{color:#666}.tot{font-size:14px}.ric{margin:18px 0}.ric img{display:block;max-width:100%;max-height:900px;margin-top:6px;border:1px solid #ddd;page-break-inside:avoid}</style></head><body>
       <h1>${esc(T.nota_cliente_titolo(c.nome))}</h1>
       <p>${esc([c.cliente ? T.per_cliente(c.cliente) : null, T.commessa + ' ' + c.codice, nomeSocieta(c.societa)].filter(Boolean).join(' · '))}<br>
       ${esc(T.periodo_dal_al(periodo[0], periodo[1]))}</p>
@@ -2241,19 +2316,7 @@
       <p class="tot"><strong>${esc(T.totale)}: ${esc(soldi(totale, c.valuta))}</strong></p>
       <p><small>${esc(T.cambi_nota)}</small></p><div id="ricevute"></div></body></html>`);
     w.document.close();
-    const box = w.document.getElementById('ricevute');
-    for (const r of righe.filter(x => x.ricevuta)) {
-      const d = w.document.createElement('div');
-      d.className = 'ric';
-      d.textContent = `${data(r.data)} · ${r.descrizione || ''}`;
-      if (/\.pdf$/i.test(r.ricevuta)) { d.append(` — ${T.pdf_allegato}`); box.append(d); continue; }
-      try {
-        const { data: blob } = await sb.storage.from(RICEVUTE).download(r.ricevuta);
-        if (blob) { const img = w.document.createElement('img'); img.src = URL.createObjectURL(blob); d.append(w.document.createElement('br'), img); }
-      } catch (e) { /* la ricevuta resta nell'app */ }
-      box.append(d);
-    }
-    setTimeout(() => w.print(), 400);
+    await ricevuteNelFoglio(w, righe.filter(x => x.ricevuta).map(x => ({ ricevuta: x.ricevuta, titolo: `${data(x.data)} · ${x.descrizione || ''}` })));
   }
 
   // ---------------------------------------------- note di tutti (ufficio)
