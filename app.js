@@ -1008,7 +1008,9 @@
   async function vistaArchivio(main) {
     const [docs, persone] = await Promise.all([rpc('documenti_elenco', { pid: null }), rpc('persone_elenco')]);
     elencoPersone = persone;
-    const conDocumenti = persone.filter(p => p.dipendente);
+    // dipendenti e collaboratori esterni; dei collaboratori i documenti li vede solo chi gestisce la scheda
+    // (il consulente del lavoro no, migrazione 09)
+    const conDocumenti = persone.filter(p => p.dipendente || (p.collaboratore && p.gestisci));
     const f = filtriArchivio;
     const imposta = (k, v) => { f[k] = v; if (k === 'societa') f.persona = ''; mostraSezione(); };
     const personeSoc = conDocumenti.filter(p => !f.societa || p.societa === f.societa);
@@ -1461,7 +1463,9 @@
     let n, veicoli = [], ammesseNote = [];
     try {
       n = await rpc('nota_dettaglio', { nid: id });
-      if (n.modificabile) [veicoli, ammesseNote] = await Promise.all([rpc('veicoli_elenco'), rpc('note_societa')]);
+      // l'elenco dei colleghi serve solo a scegliere i «Colleghi presenti»: se manca, si scrivono a mano
+      if (n.modificabile) [veicoli, ammesseNote, elencoColleghi] = await Promise.all([rpc('veicoli_elenco'), rpc('note_societa'),
+        rpc('colleghi_elenco').catch(() => [])]);
       if (n.modificabile || gestore()) elencoCommesse = await rpc('commesse_elenco');
     } catch (e) { errore(e); return; }
     // sposta una spesa nella bozza di un'altra società, con il cambio verso la sua valuta
@@ -1670,6 +1674,50 @@
     }
   }
 
+  // «Colleghi presenti»: si scelgono da un elenco (migrazione 19). Il campo resta testo, nomi separati da
+  // virgola come prima; chi non è in elenco si aggiunge con «Un altro nome…». Chi compila la nota non è in elenco.
+  let elencoColleghi = [];
+  function sceltaColleghi(nascosto) {
+    const mio = profilo.persona && profilo.persona.id;
+    let scelti = (nascosto.value || '').split(',').map(x => x.trim()).filter(Boolean);
+    const box = el('div', { class: 'colleghi' });
+    const msg = el('span', { class: 'aiuto errore', role: 'alert' });
+    const sel = el('select', { 'aria-label': T.aggiungi_collega });
+    const altro = el('input', { type: 'text', maxlength: '80', placeholder: T.altro_collega_ph, 'aria-label': T.altro_collega });
+    altro.hidden = true;
+    const salva = nuovi => {
+      const testo = nuovi.join(', ');
+      if (testo.length > 300) { msg.textContent = T.colleghi_troppi; return false; }
+      scelti = nuovi; nascosto.value = testo; msg.textContent = '';
+      nascosto.dispatchEvent(new Event('input'));
+      disegna();
+      return true;
+    };
+    const aggiungiAltro = () => {
+      const v = altro.value.replace(/,/g, ' ').replace(/\s+/g, ' ').trim();
+      if (!v) { altro.hidden = true; return; }
+      if (scelti.includes(v) || salva([...scelti, v])) { altro.value = ''; altro.hidden = true; }
+    };
+    altro.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); aggiungiAltro(); sel.focus(); } });
+    altro.addEventListener('blur', aggiungiAltro);
+    sel.addEventListener('change', () => {
+      const v = sel.value;
+      sel.value = '';
+      if (v === '*') { altro.hidden = false; altro.focus(); } else if (v) salva([...scelti, v]);
+    });
+    function disegna() {
+      const liberi = elencoColleghi.filter(c => c.id !== mio && !scelti.includes(`${c.nome} ${c.cognome}`));
+      metti(sel, el('option', { value: '' }, T.aggiungi_collega),
+        liberi.map(c => el('option', { value: `${c.nome} ${c.cognome}` }, `${c.cognome} ${c.nome}`)),
+        el('option', { value: '*' }, T.altro_collega));
+      metti(box, scelti.map((nome, i) => el('span', { class: 'collega' }, nome,
+        el('button', { type: 'button', 'aria-label': `${T.togli} ${nome}`,
+          onclick: () => salva(scelti.filter((_, j) => j !== i)) }, '×'))), sel, altro);
+    }
+    disegna();
+    return el('div', { class: 'campo' }, el('span', {}, T.ospiti_interni), box, msg, nascosto);
+  }
+
   function moduloSpesa(n, s, veicoli, dopo, chiudi) {
     let l = s.letta || null, lettaNuova = null;
     // IVA per aliquota: una riga per aliquota (imponibile e imposta); l'IVA totale ne è la somma
@@ -1691,7 +1739,7 @@
       esente: el('input', { type: 'number', step: '0.01', min: '0', value: s.importo_esente ?? '', placeholder: T.esente_ph }),
       pagato: el('select', {}, el('option', { value: '' }, '–'),
         PAGAMENTI.map(p => el('option', { value: p, selected: p === s.pagato_con }, T['pag_' + p]))),
-      interni: el('input', { type: 'text', value: s.ospiti_interni || '', maxlength: '300' }),
+      interni: el('input', { type: 'hidden', value: s.ospiti_interni || '' }),
       esterni: el('input', { type: 'text', value: s.ospiti_esterni || '', maxlength: '300' }),
       cliente: el('input', { type: 'text', value: s.cliente || '', maxlength: '120' }),
       commessa: selectCommessa(s.commessa_id || ''),
@@ -1704,7 +1752,7 @@
     };
     let fonte = s.cambio_fonte || null;
     const cCambio = campo('', f.cambio);
-    const cOspiti = [campo(T.ospiti_interni, f.interni), campo(T.ospiti_esterni, f.esterni)];
+    const cOspiti = [sceltaColleghi(f.interni), campo(T.ospiti_esterni, f.esterni)];
     const normali = [campo(T.esercente, f.esercente), campo(T.paese, f.paese), campo(T.importo, f.importo),
       campo(T.valuta, f.valuta), cCambio, campo(T.iva, f.iva), campo(T.pagato_con, f.pagato)];
     const chilometri = [campo(T.veicolo, f.veicolo), campo(T.partenza, f.partenza), campo(T.arrivo, f.arrivo), campo(T.km, f.km)];
