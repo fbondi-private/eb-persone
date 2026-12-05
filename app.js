@@ -1006,8 +1006,9 @@
     corpo.append(el('div', { class: 'card' },
       el('h3', {}, T.accesso),
       el('p', {}, p.collegato ? el('span', { class: 'stato approvata' }, T.collegato) : el('span', { class: 'stato info' }, T.da_invitare)),
-      p.ruoli.length ? el('p', { class: 'spiega' }, `${T.ruoli}: ` + p.ruoli.map(r =>
-        `${T['ruolo_' + r.ruolo]} (${r.societa ? nomeSocieta(r.societa) : T.tutte_societa})`).join(', ')) : null,
+      // una scheda «solo accesso» senza ruolo, all'accesso, non vedrebbe niente
+      modifica && !p.dipendente && !p.collaboratore && !p.ruoli.length ? el('p', { class: 'avviso-riga' }, T.accesso_senza_ruoli) : null,
+      boxRuoli(p),
       modifica && !p.collegato && p.attivo ? el('div', { class: 'azioni-modulo' },
         el('button', { class: 'btn', type: 'button', onclick: async ev => {
           ev.target.disabled = true;
@@ -1043,6 +1044,53 @@
     const boxDoc = el('div', { class: 'card' }, el('h3', {}, T.documenti_persona), el('p', { class: 'carica' }, T.carico));
     corpo.append(boxDoc);
     disegnaDocumentiPersona(p, boxDoc);
+  }
+
+  // ruoli dalla scheda (migrazione 28): chi è ufficio personale di una società li assegna e li toglie per
+  // quella società; per «tutte le società» bisogna esserlo per tutte. Il proprio ufficio personale non si
+  // toglie (lo toglie un altro). La società proposta è quella della scheda, mai «tutte» per prima.
+  function boxRuoli(p) {
+    // chi non gestisce la scheda non riceve i ruoli degli altri: «nessun ruolo» sarebbe falso
+    if (!p.gestisci && !p.ruoli.length) return null;
+    const box = el('div', { class: 'ruoli-scheda' });
+    const msg = el('p', { class: 'msg', role: 'status' });
+    const ricarica = async () => {
+      elencoPersone = await rpc('persone_elenco');
+      if (attuale() && attuale().id === 'persone') mostraSezione();
+      const fresca = elencoPersone.find(x => x.id === p.id);
+      if (fresca) apriScheda(fresca); else chiudiPannello();
+    };
+    box.append(el('h4', {}, T.ruoli), p.ruoli.length
+      ? el('ul', { class: 'elenco-ruoli' }, p.ruoli.map(r => el('li', {},
+          el('span', {}, el('strong', {}, T['ruolo_' + r.ruolo]), ' · ', r.societa ? nomeSocieta(r.societa) : T.tutte_le_societa),
+          r.puoi_togliere ? conConferma(T.togli_ruolo, T.conferma_togli_ruolo, async () => {
+            try { await rpc('ruolo_togli', { rid: r.id }); avviso(T.ruolo_tolto); await ricarica(); }
+            catch (e) { msg.textContent = messaggioErrore(e); msg.className = 'msg err'; }
+          }, 'neg') : null)))
+      : el('p', { class: 'spiega' }, T.nessun_ruolo));
+    const socs = societaPer('ufficio_personale');
+    const globale = profilo.ruoli.some(x => x.ruolo === 'ufficio_personale' && x.societa == null);
+    if (p.gestisci && socs.length) {
+      const quale = el('select', { 'aria-label': T.ruolo },
+        ['consulente', 'direzione', 'ufficio_personale'].map(v => el('option', { value: v }, T['ruolo_' + v])));
+      const soc = el('select', { 'aria-label': T.societa },
+        socs.map(s => el('option', { value: s.id, selected: s.id === p.societa }, s.nome)),
+        globale ? el('option', { value: '' }, T.tutte_le_societa) : null);
+      const spiega = el('p', { class: 'spiega' });
+      const perRuolo = () => { spiega.textContent = T['ruolo_spiega_' + quale.value]; };
+      quale.addEventListener('change', perRuolo);
+      perRuolo();
+      box.append(el('form', { class: 'azioni-modulo', onsubmit: async e => {
+        e.preventDefault();
+        try {
+          await rpc('ruolo_assegna', { pid: p.id, quale: quale.value, soc: soc.value || null });
+          avviso(T.ruolo_aggiunto);
+          await ricarica();
+        } catch (x) { msg.textContent = messaggioErrore(x); msg.className = 'msg err'; }
+      } }, quale, soc, el('button', { class: 'btn', type: 'submit' }, T.aggiungi_ruolo)), spiega);
+    }
+    box.append(msg);
+    return box;
   }
 
   async function disegnaSaldi(p, box, modifica) {
@@ -2779,45 +2827,185 @@
     const spese = n.spese.map(s => Object.assign({}, s, { valuta_nota: n.valuta }));
     scaricaCsv(`nota-spese-${n.numero}.csv`, righeCsvSpese(spese, false));
   }
-  // una pagina da stampare o salvare in PDF: riepilogo, spese e ricevute
+  // ------------------------------------------------- stampe
+  // La nota spese (stampaNota) e la nota per il cliente (stampaEstratto) sono un foglio A4 da stampare o
+  // salvare in PDF: intestazione con il logo, dati e totali, la tabella con i riferimenti agli allegati
+  // (A1, A2…; E1… gli estratti conto), poi ogni ricevuta su una pagina sua. Foto e pagine dei PDF entrano
+  // nel foglio già pronte come immagini (data URL, le foto ridotte): così il PDF salvato le contiene sempre.
+  const escH = t => String(t == null ? '' : t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const cssTesto = t => '"' + String(t).replace(/["\\]/g, '\\$&') + '"';
+  function scriviFoglio(w, titolo, piede, html) {
+    const pie = 'font:7.5pt Helvetica,Arial,sans-serif;color:#8a929d';
+    w.document.write(`<!doctype html><html lang="${L}"><head><meta charset="utf-8"><title>${escH(titolo)}</title><style>
+@page{size:A4;margin:13mm 13mm 15mm;
+  @bottom-left{content:${cssTesto(piede)};${pie}}
+  @bottom-right{content:${cssTesto(T.st_pagina + ' ')} counter(page) " / " counter(pages);${pie}}}
+*{box-sizing:border-box}
+html{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+body{margin:0;font:9.5pt/1.45 -apple-system,"Segoe UI",Helvetica,Arial,sans-serif;color:#1f2328}
+@media screen{body{background:#e9ecf0;padding:20px 0}
+  .foglio,.allegato{width:210mm;min-height:297mm;margin:0 auto 16px;padding:13mm;background:#fff;box-shadow:0 2px 14px rgba(16,24,40,.12)}}
+.testa{display:flex;justify-content:space-between;align-items:flex-start;gap:20px;padding-bottom:12px;border-bottom:2.5px solid #1f2328}
+.marchio img{display:block;height:15mm}
+.marchio .soc{margin-top:5px;font-size:8.5pt;font-weight:600;color:#3d4450}
+.doc{text-align:right}
+.doc .tipo{font-size:7.5pt;font-weight:600;letter-spacing:.14em;text-transform:uppercase;color:#2453c7}
+.doc h1{margin:3px 0 0;font-size:19pt;line-height:1.15;font-weight:700}
+.doc .sotto{margin-top:2px;font-size:10pt;color:#3d4450}
+.stato{display:inline-block;margin-top:6px;padding:2px 9px;border-radius:20px;font-size:7.5pt;font-weight:600;letter-spacing:.06em;text-transform:uppercase;background:#e8eefc;color:#1d47ad}
+.stato.approvata,.stato.rimborsata{background:#e5f4ec;color:#1a7a48}
+.stato.respinta,.stato.da_correggere{background:#fbecea;color:#b8322a}
+.stato.bozza{background:#eef0f3;color:#626a76}
+.info{display:grid;grid-template-columns:repeat(4,1fr);gap:10px 16px;margin:14px 0 12px}
+.info div{min-width:0;padding-left:8px;border-left:2px solid #e2e5e9}
+.info span,.cifre span{display:block;font-size:7pt;font-weight:600;letter-spacing:.09em;text-transform:uppercase;color:#626a76}
+.info b{font-weight:600;overflow-wrap:anywhere}
+.cifre{display:grid;gap:10px;margin:0 0 6px}
+.cifre div{padding:8px 11px;border:1px solid #e2e5e9;border-radius:6px}
+.cifre b{display:block;margin-top:2px;font-size:14pt;font-variant-numeric:tabular-nums}
+.cifre .forte{background:#1f2328;border-color:#1f2328;color:#fff}
+.cifre .forte span{color:#c9cdd3}
+.nota-decisione{margin:8px 0 0;padding:7px 10px;border-radius:6px;background:#f5f6f8;color:#3d4450}
+h2{margin:18px 0 6px;font-size:8pt;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:#3d4450}
+table{width:100%;border-collapse:collapse}
+thead{display:table-header-group}
+th{padding:5px 6px;border-bottom:1.5px solid #1f2328;text-align:left;font-size:7pt;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:#626a76}
+td{padding:6px;border-bottom:1px solid #e2e5e9;vertical-align:top}
+tr{break-inside:avoid;page-break-inside:avoid}
+tfoot td{border-top:1.5px solid #1f2328;border-bottom:0;font-weight:700}
+.n{width:1%;white-space:nowrap;color:#8a929d}
+.motivo{width:40%}
+.d{white-space:nowrap}
+.num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.pic{display:block;font-size:8pt;color:#626a76}
+.rif{white-space:nowrap;font-weight:700;color:#2453c7}
+.nessuno{color:#8a929d}
+.due{display:grid;grid-template-columns:1fr 1fr;gap:22px;break-inside:avoid;page-break-inside:avoid}
+.spiega{margin:6px 0 0;font-size:8pt;color:#626a76}
+.firme{display:grid;grid-template-columns:1fr 1fr;gap:30px;margin-top:34px;break-inside:avoid;page-break-inside:avoid}
+.firme div{min-height:16mm;padding-top:5px;border-top:1px solid #1f2328;font-size:8pt;color:#626a76}
+.firme b{display:block;font-size:9pt;color:#1f2328}
+.allegato{break-before:page;page-break-before:always}
+.barra{display:flex;justify-content:space-between;align-items:baseline;gap:12px;margin-bottom:10px;padding-bottom:6px;border-bottom:2px solid #1f2328}
+.barra b{margin-right:8px;font-size:12pt;color:#2453c7}
+.barra .pic{text-align:right;white-space:nowrap}
+.allegato img{display:block;max-width:100%;max-height:242mm;margin:0 auto;border:1px solid #e2e5e9}
+.manca{padding:30px;border:1px dashed #e2e5e9;border-radius:6px;text-align:center;color:#b8322a}
+.attesa{max-width:210mm;margin:0 auto;color:#626a76}
+@media print{.attesa{display:none}}
+</style></head><body><main class="foglio">${html}</main><div id="ricevute"></div></body></html>`);
+    w.document.close();
+  }
+  const testaFoglio = ({ tipo, titolo, sotto, soc, stato }) => `<header class="testa">
+    <div class="marchio"><img src="${escH(new URL('logo-eb-sl.png', location.href).href)}" alt="Eventboost · Shocklogic">
+      ${soc ? `<div class="soc">${escH(nomeSocieta(soc))}</div>` : ''}</div>
+    <div class="doc"><div class="tipo">${escH(tipo)}</div><h1>${escH(titolo)}</h1>
+      ${sotto ? `<div class="sotto">${escH(sotto)}</div>` : ''}
+      ${stato ? `<span class="stato ${escH(stato)}">${escH(T['nota_' + stato] || stato)}</span>` : ''}</div></header>`;
+  const infoFoglio = coppie => `<section class="info">${coppie.filter(([, v]) => v != null && v !== '')
+    .map(([k, v]) => `<div><span>${escH(k)}</span><b>${escH(v)}</b></div>`).join('')}</section>`;
+  const cifreFoglio = cifre => `<section class="cifre" style="grid-template-columns:repeat(${cifre.length},1fr)">${cifre
+    .map(([k, v, forte]) => `<div${forte ? ' class="forte"' : ''}><span>${escH(k)}</span><b>${escH(v)}</b></div>`).join('')}</section>`;
+  const rifTesto = l => (!l.length ? '<span class="nessuno">–</span>'
+    : `<span class="rif">${escH(l.length > 2 ? `${l[0]}–${l[l.length - 1]}` : l.join(', '))}</span>`);
+  const periodoDi = righe => {
+    const d = righe.map(r => r.data).filter(Boolean).sort();
+    return !d.length ? '' : d[0] === d[d.length - 1] ? data(d[0]) : `${data(d[0])} – ${data(d[d.length - 1])}`;
+  };
+  // i file di ogni riga (ricevuta e altri), numerati A1, A2…; per ogni riga i suoi riferimenti
+  function allegatiNumerati(righe, voce) {
+    const voci = [], rif = new Map();
+    for (const r of righe) {
+      const files = fileDi(r), v = voce(r);
+      rif.set(r, files.map((f, i) => {
+        const id = 'A' + (voci.length + 1);
+        voci.push({ rif: id, ricevuta: f, titolo: v.titolo,
+          dettaglio: [v.dettaglio, files.length > 1 ? T.st_file_di(i + 1, files.length) : null].filter(Boolean).join(' · ') });
+        return id;
+      }));
+    }
+    return { voci, rif };
+  }
+
   async function stampaNota(n) {
     const w = window.open('', '_blank');
     if (!w) return;
-    const esc = t => String(t == null ? '' : t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-    const tot = n.spese.reduce((a, s) => a + Number(s.importo_nota || 0), 0);
-    const rimb = n.spese.filter(s => s.rimborsabile).reduce((a, s) => a + Number(s.importo_nota || 0), 0);
-    const righe = n.spese.map(s => `<tr><td>${esc(data(s.data))}</td><td>${esc(nomeCategoria(s.categoria))}</td>
-      <td>${esc(s.descrizione)}<br><small>${esc(s.categoria === 'chilometri' ? `${num(s.km)} ${s.unita || 'km'} · ${s.partenza} → ${s.arrivo}` : s.esercente || '')}</small>${s.estratto ? `<br><small>${esc(T.da_estratto(s.estratto.emittente, s.estratto.riga))}</small>` : ''}${s.iva_righe || s.importo_esente ? `<br><small>${esc(T.iva_col + ' ' + ivaTesto(s.iva_righe, s.valuta, s.importo_esente))}</small>` : ''}</td>
-      <td>${esc(s.pagato_con && s.categoria !== 'chilometri' ? T['pag_' + s.pagato_con] : '')}</td>
-      <td style="text-align:right">${esc(soldi(s.importo, s.valuta))}${s.valuta !== n.valuta ? `<br><small>${esc(soldi(s.importo_nota, n.valuta))}</small>` : ''}</td></tr>`).join('');
-    w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${esc(T.nota_n(n.numero))}</title>
-      <style>body{font:12px/1.4 -apple-system,Segoe UI,Arial,sans-serif;color:#111;margin:24px}h1{font-size:18px;margin:0}
-      table{border-collapse:collapse;width:100%;margin:14px 0}td,th{border-bottom:1px solid #ddd;padding:5px 6px;text-align:left;vertical-align:top}
-      small{color:#666}.ric{margin:18px 0}.ric img{display:block;max-width:100%;max-height:900px;margin-top:6px;border:1px solid #ddd;page-break-inside:avoid}</style></head><body>
-      <h1>${esc(T.nota_n(n.numero))} · ${esc(n.titolo)}</h1>
-      <p>${esc(n.persona)} · ${esc(nomeSocieta(n.societa_id))} · ${esc(T['nota_' + n.stato])}${n.decisa_il ? ' · ' + esc(T.decisione_di(n.decisa_da_nome || '', data(n.decisa_il))) : ''}</p>
-      <p><strong>${esc(T.totale)}: ${esc(soldi(tot, n.valuta))}</strong> · ${esc(T.rimborsabile)}: ${esc(soldi(rimb, n.valuta))}</p>
-      <table><thead><tr><th>${esc(T.data_spesa)}</th><th>${esc(T.categoria)}</th><th>${esc(T.motivo)}</th><th>${esc(T.pagato_con)}</th><th style="text-align:right">${esc(T.importo)}</th></tr></thead>
-      <tbody>${righe}</tbody></table><div id="ricevute"></div></body></html>`);
-    w.document.close();
-    // tutti i file di ogni spesa, poi una volta ciascuno gli estratti conto da cui vengono delle spese
-    const voci = vociFile(n.spese);
-    const estratti = new Map(n.spese.filter(x => x.estratto).map(x => [x.estratto.file, x.estratto]));
-    for (const [file, e] of estratti) {
-      voci.push({ ricevuta: file, titolo: [T.ec_titolo, e.emittente, e.dal || e.al ? T.dal_al(data(e.dal || e.al), data(e.al || e.dal)) : null]
-        .filter(Boolean).join(' · ') });
+    const spese = n.spese;
+    const tot = spese.reduce((a, s) => a + Number(s.importo_nota || 0), 0);
+    const rimb = spese.filter(s => s.rimborsabile).reduce((a, s) => a + Number(s.importo_nota || 0), 0);
+    const estere = spese.some(s => s.valuta !== n.valuta);
+    const { voci, rif } = allegatiNumerati(spese, s => ({
+      titolo: [data(s.data), s.descrizione || nomeCategoria(s.categoria)].filter(Boolean).join(' · '),
+      dettaglio: [s.esercente, soldi(s.importo, s.valuta)].filter(Boolean).join(' · ') }));
+    // gli estratti conto da cui vengono delle spese: una volta ciascuno, E1, E2…
+    const estratti = new Map();
+    for (const s of spese) {
+      const e = s.estratto;
+      if (!e || estratti.has(e.file)) continue;
+      estratti.set(e.file, 'E' + (estratti.size + 1));
+      voci.push({ rif: estratti.get(e.file), ricevuta: e.file, titolo: [T.ec_titolo, e.emittente].filter(Boolean).join(' · '),
+        dettaglio: e.dal || e.al ? T.dal_al(data(e.dal || e.al), data(e.al || e.dal)) : '' });
     }
+    const righe = spese.map((s, i) => {
+      const km = s.categoria === 'chilometri', u = s.unita || 'km';
+      const sotto = [
+        km ? `${num(s.km)} ${u} × ${num4(s.tariffa)} ${s.valuta}/${u} · ${s.partenza || ''} → ${s.arrivo || ''}`
+          : [s.esercente, s.paese].filter(Boolean).join(', '),
+        s.iva_righe || s.importo_esente ? `${T.iva_col} ${ivaTesto(s.iva_righe, s.valuta, s.importo_esente)}` : null,
+        s.ospiti_interni ? `${T.st_colleghi}: ${s.ospiti_interni}` : null,
+        s.ospiti_esterni ? `${T.st_ospiti}: ${s.ospiti_esterni}` : null,
+        s.cliente ? `${T.cliente}: ${s.cliente}` : null,
+        s.commessa ? `${T.commessa}: ${s.commessa}` : null,
+        s.estratto ? T.da_estratto(s.estratto.emittente, s.estratto.riga) : null].filter(Boolean);
+      const refs = [...rif.get(s), ...(s.estratto ? [estratti.get(s.estratto.file)] : [])];
+      return `<tr><td class="n">${i + 1}</td><td class="d">${escH(data(s.data))}</td><td>${escH(nomeCategoria(s.categoria))}</td>
+        <td>${escH(s.descrizione || '')}${sotto.map(x => `<span class="pic">${escH(x)}</span>`).join('')}</td>
+        <td>${escH(s.pagato_con && !km ? T['pag_' + s.pagato_con] : '')}</td>
+        <td class="num">${escH(soldi(s.importo, s.valuta))}</td>
+        ${estere ? `<td class="num">${escH(soldi(s.importo_nota, n.valuta))}</td>` : ''}
+        <td>${rifTesto(refs)}</td></tr>`;
+    }).join('');
+    const perCat = new Map();
+    for (const s of spese) {
+      const x = perCat.get(s.categoria) || { n: 0, t: 0 };
+      x.n++; x.t += Number(s.importo_nota || 0);
+      perCat.set(s.categoria, x);
+    }
+    const categorie = [...perCat].sort((a, b) => b[1].t - a[1].t).map(([c, x]) =>
+      `<tr><td>${escH(nomeCategoria(c))}</td><td class="num">${x.n}</td><td class="num">${escH(soldi(x.t, n.valuta))}</td></tr>`).join('');
+    const cambi = [...new Map(spese.filter(s => s.valuta !== n.valuta && s.cambio)
+      .map(s => [`${s.valuta}|${s.cambio}|${s.cambio_fonte || ''}`, s])).values()]
+      .map(s => `<tr><td class="d">1 ${escH(s.valuta)} = ${escH(num4(s.cambio))} ${escH(n.valuta)}</td><td>${escH(s.cambio_fonte || '')}</td></tr>`).join('');
+    const decisione = n.decisa_il ? [n.decisa_da_nome, data(n.decisa_il)].filter(Boolean).join(' · ') : '';
+    const rimborso = n.rimborso_modo ? [T['modo_' + n.rimborso_modo] || n.rimborso_modo,
+      n.rimborsata_il ? data(n.rimborsata_il) : null].filter(Boolean).join(' · ') : '';
+    const approvata = ['approvata', 'rimborsata'].includes(n.stato);
+    const titolo = T.nota_n(n.numero);
+    scriviFoglio(w, `${titolo} · ${n.titolo}`, `${T.st_generato(data(oggi()))} · ${titolo} · ${n.persona}`, `
+      ${testaFoglio({ tipo: T.st_nota_spese, titolo, sotto: n.titolo, soc: n.societa_id, stato: n.stato })}
+      ${infoFoglio([[T.st_richiedente, n.persona], [T.societa, nomeSocieta(n.societa_id)], [T.st_periodo, periodoDi(spese)],
+        [T.st_valuta, n.valuta], [T.st_inviata, n.inviata_il ? data(n.inviata_il) : ''], [T.st_decisione, decisione],
+        [T.st_rimborso, rimborso], [T.st_spese, String(spese.length)]])}
+      ${cifreFoglio([[T.st_totale, soldi(tot, n.valuta)], [T.st_azienda, soldi(tot - rimb, n.valuta)],
+        [T.st_da_rimborsare, soldi(rimb, n.valuta), true]])}
+      ${n.nota_decisione ? `<p class="nota-decisione">${escH(n.nota_decisione)}</p>` : ''}
+      <h2>${escH(T.st_dettaglio)}</h2>
+      <table><thead><tr><th class="n">#</th><th>${escH(T.data_spesa)}</th><th>${escH(T.categoria)}</th><th class="motivo">${escH(T.motivo)}</th>
+        <th>${escH(T.pagato_con)}</th><th class="num">${escH(T.st_importo)}</th>${estere ? `<th class="num">${escH(T.importo_in(n.valuta))}</th>` : ''}
+        <th>${escH(T.st_rif)}</th></tr></thead>
+        <tbody>${righe}</tbody>
+        <tfoot><tr><td colspan="${estere ? 6 : 5}">${escH(T.totale)}</td><td class="num">${escH(soldi(tot, n.valuta))}</td><td></td></tr></tfoot></table>
+      <div class="due">
+        <div><h2>${escH(T.st_per_categoria)}</h2><table><thead><tr><th>${escH(T.categoria)}</th><th class="num">${escH(T.st_n)}</th>
+          <th class="num">${escH(T.importo_in(n.valuta))}</th></tr></thead><tbody>${categorie}</tbody></table></div>
+        <div>${cambi ? `<h2>${escH(T.st_cambi)}</h2><table><tbody>${cambi}</tbody></table>` : ''}
+          ${voci.length ? `<h2>${escH(T.st_allegati)}</h2><p class="spiega">${escH(T.st_allegati_spiega(voci.length))}</p>` : ''}</div></div>
+      <section class="firme"><div><b>${escH(n.persona)}</b>${escH(T.st_firma_richiedente)}</div>
+        <div><b>${escH(approvata ? n.decisa_da_nome || '' : '')}&nbsp;</b>${escH(T.st_firma_approva)}${approvata && n.decisa_il ? ' · ' + escH(data(n.decisa_il)) : ''}</div></section>`);
     await ricevuteNelFoglio(w, voci);
   }
-  // le voci per ricevuteNelFoglio: ogni file di ogni spesa («1/3», «2/3»… se sono più d'uno)
-  const vociFile = spese => spese.flatMap(x => {
-    const files = fileDi(x), t = `${data(x.data)} · ${x.descrizione || ''}`;
-    return files.map((f, i) => ({ ricevuta: f, titolo: files.length > 1 ? `${t} (${i + 1}/${files.length})` : t }));
-  });
 
-  // Le ricevute nel foglio da stampare: le foto come sono, i PDF pagina per pagina
-  // (pdf.js di Mozilla, in vendor/, caricato solo qui). Una ricevuta che non si
-  // legge resta come riga con l'avviso; poi si apre la finestra di stampa.
+  // I PDF delle ricevute pagina per pagina, come immagini (pdf.js di Mozilla, in vendor/, caricato solo qui)
   const PDFJS = 'vendor/pdfjs-6.5.438/';
   const MAX_PAGINE_RICEVUTA = 10;
   let pdfjsPronto = null;
@@ -2846,47 +3034,83 @@
         cv.width = Math.ceil(vp.width); cv.height = Math.ceil(vp.height);
         const ctx = cv.getContext('2d');
         ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cv.width, cv.height);
-        // canvasContext: la pagina si disegna qui (non nel worker), così diventa un'immagine
-        await pg.render({ canvasContext: ctx, viewport: vp }).promise;
+        // canvasContext: la pagina si disegna qui (non nel worker), così diventa un'immagine.
+        // intent 'print': con 'display' pdf.js aspetta i fotogrammi del browser, che nella scheda rimasta
+        // dietro la finestra di stampa si fermano, e la stampa restava ferma alla prima ricevuta in PDF
+        await pg.render({ canvasContext: ctx, viewport: vp, intent: 'print' }).promise;
         pagine.push(cv.toDataURL('image/jpeg', 0.88));
         pg.cleanup();
       }
       return { pagine, totale: doc.numPages };
     } finally { caricamento.destroy(); }
   }
+  // una foto pronta per il foglio: girata come va (EXIF) e ridotta, il lato lungo a 2000 px
+  async function immagineStampa(blob) {
+    try {
+      const bmp = await createImageBitmap(blob);
+      const k = Math.min(1, 2000 / Math.max(bmp.width, bmp.height));
+      const cv = document.createElement('canvas');
+      cv.width = Math.max(1, Math.round(bmp.width * k)); cv.height = Math.max(1, Math.round(bmp.height * k));
+      const ctx = cv.getContext('2d');
+      ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cv.width, cv.height);
+      ctx.drawImage(bmp, 0, 0, cv.width, cv.height);
+      if (bmp.close) bmp.close();
+      return cv.toDataURL('image/jpeg', 0.86);
+    } catch (e) {
+      // un formato che il browser non ridisegna: entra com'è
+      return new Promise((ok, ko) => {
+        const r = new FileReader();
+        r.onload = () => ok(r.result); r.onerror = () => ko(r.error);
+        r.readAsDataURL(blob);
+      });
+    }
+  }
+  // ogni voce (foto, o pagina di un PDF) su una pagina sua, con la barra del riferimento; una ricevuta
+  // che non si legge ha la sua pagina con l'avviso. Poi si apre la finestra di stampa.
   async function ricevuteNelFoglio(w, voci) {
     const box = w.document.getElementById('ricevute');
     const attesa = w.document.createElement('p');
-    attesa.textContent = T.preparo_ricevute;
+    attesa.className = 'attesa';
     if (voci.length) box.append(attesa);
     const immagini = [];
-    for (const v of voci) {
-      const d = w.document.createElement('div');
-      d.className = 'ric';
-      d.textContent = v.titolo;
+    const pagina = (v, destra, contenuto) => {
+      const sez = w.document.createElement('section');
+      sez.className = 'allegato';
+      sez.innerHTML = `<div class="barra"><div><b>${escH(v.rif)}</b>${escH(v.titolo)}</div><span class="pic">${escH(destra)}</span></div>`;
+      sez.append(contenuto);
+      box.insertBefore(sez, attesa);
+    };
+    for (const [i, v] of voci.entries()) {
+      attesa.textContent = `${T.preparo_ricevute} ${i + 1}/${voci.length}`;
+      let fonti = [], totale = 0;
       try {
         const { data: blob, error } = await sb.storage.from(RICEVUTE).download(v.ricevuta);
         if (error || !blob) throw error || new Error('ricevuta_vuota');
-        const fonti = [];
-        if (/\.pdf$/i.test(v.ricevuta)) {
-          const p = await paginePdf(blob);
-          fonti.push(...p.pagine);
-          if (p.totale > p.pagine.length) d.append(` — ${T.ricevuta_pagine(p.pagine.length, p.totale)}`);
-        } else fonti.push(URL.createObjectURL(blob));
-        for (const f of fonti) {
-          const img = w.document.createElement('img');
-          img.src = f;
-          d.append(w.document.createElement('br'), img);
-          immagini.push(img);
-        }
-      } catch (e) {
-        console.warn('ricevuta non inclusa', e);
-        d.append(` — ${T.ricevuta_non_inclusa}`);
+        if (/\.pdf$/i.test(v.ricevuta)) { const p = await paginePdf(blob); fonti = p.pagine; totale = p.totale; }
+        else { fonti = [await immagineStampa(blob)]; totale = 1; }
+      } catch (e) { console.warn('ricevuta non inclusa', e); fonti = []; }
+      if (w.closed) return;
+      if (!fonti.length) {
+        const p = w.document.createElement('p');
+        p.className = 'manca'; p.textContent = T.ricevuta_non_inclusa;
+        pagina(v, v.dettaglio, p);
+        continue;
       }
-      box.append(d);
+      fonti.forEach((src, k) => {
+        const img = w.document.createElement('img');
+        img.src = src; img.alt = v.titolo;
+        immagini.push(img);
+        const destra = [v.dettaglio, totale > 1 ? T.st_pagina_di(k + 1, totale) : null,
+          k === fonti.length - 1 && totale > fonti.length ? T.ricevuta_pagine(fonti.length, totale) : null];
+        pagina(v, destra.filter(Boolean).join(' · '), img);
+      });
     }
     attesa.remove();
-    await Promise.all(immagini.map(i => i.decode().catch(() => {})));
+    // le immagini sono data URL: si caricano subito; decode() no, in una scheda che il browser tiene dietro
+    // può non finire mai. Al massimo 15 secondi, poi si stampa comunque
+    const caricata = x => (x.complete ? Promise.resolve() : new Promise(ok => { x.onload = x.onerror = ok; }));
+    await Promise.race([Promise.all(immagini.map(caricata)), new Promise(r => setTimeout(r, 15000))]);
+    await new Promise(r => setTimeout(r, 300));
     if (!w.closed) w.print();
   }
 
@@ -3074,31 +3298,35 @@
     scaricaCsv(`commessa-${c.codice}.csv`, out);
   }
 
-  // la nota spese per il cliente: intestazione, spese convertite, totale e ricevute
+  // la nota spese per il cliente: intestazione, spese convertite nella valuta della commessa, totale e ricevute
+  // (l'estratto conto della carta no: ha anche righe che al cliente non vanno mostrate)
   async function stampaEstratto(c, righe, totale, conPersone) {
     const w = window.open('', '_blank');
     if (!w) return;
-    const esc = t => String(t == null ? '' : t).replace(/[&<>"]/g, x => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[x]));
-    const periodo = [righe[0].data, righe[righe.length - 1].data].map(data);
-    const tr = righe.map(r => `<tr><td>${esc(data(r.data))}</td>${conPersone ? `<td>${esc(r.persona)}</td>` : ''}
-      <td>${esc(r.descrizione || '')}<br><small>${esc([nomeCategoria(r.categoria), r.esercente].filter(Boolean).join(' · '))}</small></td>
-      <td style="text-align:right">${esc(soldi(r.importo, r.valuta))}</td>
-      <td style="text-align:right">${esc(r.in_commessa != null ? soldi(r.in_commessa, c.valuta) : T.cambio_mancante_riga)}</td></tr>`).join('');
-    w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${esc(T.nota_cliente_titolo(c.codice))}</title>
-      <style>body{font:12px/1.4 -apple-system,Segoe UI,Arial,sans-serif;color:#111;margin:28px}h1{font-size:18px;margin:0 0 4px}
-      table{border-collapse:collapse;width:100%;margin:16px 0}td,th{border-bottom:1px solid #ddd;padding:5px 6px;text-align:left;vertical-align:top}
-      small{color:#666}.tot{font-size:14px}.ric{margin:18px 0}.ric img{display:block;max-width:100%;max-height:900px;margin-top:6px;border:1px solid #ddd;page-break-inside:avoid}</style></head><body>
-      <h1>${esc(T.nota_cliente_titolo(c.nome))}</h1>
-      <p>${esc([c.cliente ? T.per_cliente(c.cliente) : null, T.commessa + ' ' + c.codice, nomeSocieta(c.societa)].filter(Boolean).join(' · '))}<br>
-      ${esc(T.periodo_dal_al(periodo[0], periodo[1]))}</p>
-      <table><thead><tr><th>${esc(T.data_spesa)}</th>${conPersone ? `<th>${esc(T.persona)}</th>` : ''}<th>${esc(T.motivo)}</th>
-      <th style="text-align:right">${esc(T.importo_originale)}</th><th style="text-align:right">${esc(T.importo_in(c.valuta))}</th></tr></thead>
-      <tbody>${tr}</tbody></table>
-      <p class="tot"><strong>${esc(T.totale)}: ${esc(soldi(totale, c.valuta))}</strong></p>
-      <p><small>${esc(T.cambi_nota)}</small></p><div id="ricevute"></div></body></html>`);
-    w.document.close();
-    // l'estratto conto della carta no: ha anche righe che al cliente non vanno mostrate
-    await ricevuteNelFoglio(w, vociFile(righe));
+    const { voci, rif } = allegatiNumerati(righe, r => ({
+      titolo: [data(r.data), r.descrizione || nomeCategoria(r.categoria)].filter(Boolean).join(' · '),
+      dettaglio: [conPersone ? r.persona : null, soldi(r.importo, r.valuta)].filter(Boolean).join(' · ') }));
+    const estere = righe.some(r => r.valuta !== c.valuta);
+    const tr = righe.map((r, i) => `<tr><td class="n">${i + 1}</td><td class="d">${escH(data(r.data))}</td>
+      ${conPersone ? `<td>${escH(r.persona)}</td>` : ''}
+      <td>${escH(r.descrizione || '')}<span class="pic">${escH([nomeCategoria(r.categoria), r.esercente,
+        r.km != null ? `${num(r.km)} ${r.unita || 'km'} · ${r.partenza || ''} → ${r.arrivo || ''}` : null].filter(Boolean).join(' · '))}</span></td>
+      ${estere ? `<td class="num">${escH(soldi(r.importo, r.valuta))}</td>` : ''}
+      <td class="num">${escH(r.in_commessa != null ? soldi(r.in_commessa, c.valuta) : T.cambio_mancante_riga)}</td>
+      <td>${rifTesto(rif.get(r))}</td></tr>`).join('');
+    const prima = 3 + (conPersone ? 1 : 0) + (estere ? 1 : 0);
+    scriviFoglio(w, T.nota_cliente_titolo(c.codice), `${T.st_generato(data(oggi()))} · ${T.commessa} ${c.codice}`, `
+      ${testaFoglio({ tipo: T.st_nota_cliente, titolo: c.nome, sotto: c.cliente ? T.per_cliente(c.cliente) : '', soc: c.societa })}
+      ${infoFoglio([[T.cliente, c.cliente], [T.commessa, c.codice], [T.st_periodo, periodoDi(righe)], [T.st_valuta, c.valuta]])}
+      ${cifreFoglio([[T.st_spese, String(righe.length)], [T.st_allegati, String(voci.length)], [T.totale, soldi(totale, c.valuta), true]])}
+      <h2>${escH(T.st_dettaglio)}</h2>
+      <table><thead><tr><th class="n">#</th><th>${escH(T.data_spesa)}</th>${conPersone ? `<th>${escH(T.persona)}</th>` : ''}
+        <th class="motivo">${escH(T.motivo)}</th>${estere ? `<th class="num">${escH(T.importo_originale)}</th>` : ''}
+        <th class="num">${escH(T.importo_in(c.valuta))}</th><th>${escH(T.st_rif)}</th></tr></thead>
+        <tbody>${tr}</tbody>
+        <tfoot><tr><td colspan="${prima}">${escH(T.totale)}</td><td class="num">${escH(soldi(totale, c.valuta))}</td><td></td></tr></tfoot></table>
+      <p class="spiega">${escH(estere ? T.cambi_nota : voci.length ? T.st_allegati_spiega(voci.length) : '')}</p>`);
+    await ricevuteNelFoglio(w, voci);
   }
 
   // ---------------------------------------------- note di tutti (ufficio)
