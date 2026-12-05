@@ -68,10 +68,16 @@
     return p;
   };
 
+  // inCorso: chiamate in volo (il controllo delle novità non ridisegna la pagina a metà di un'azione)
+  let inCorso = 0;
   async function rpc(nome, args) {
-    const { data: d, error } = await db.rpc(nome, args || {});
-    if (error) throw error;
-    return d;
+    const conta = nome !== 'ultima_modifica';
+    if (conta) inCorso++;
+    try {
+      const { data: d, error } = await db.rpc(nome, args || {});
+      if (error) throw error;
+      return d;
+    } finally { if (conta) inCorso--; }
   }
 
   function messaggioErrore(e) {
@@ -343,18 +349,95 @@
     }
   }
 
-  async function mostraSezione() {
+  // silenzioso: l'aggiornamento automatico, senza «Carico…» e restando allo stesso punto della pagina
+  async function mostraSezione(o) {
+    const silenzioso = !!(o && o.silenzioso);
+    const segno = rpc('ultima_modifica').catch(() => null);
+    if (silenzioso) await contaDaDecidere();
     const s = attuale();
     disegnaTestata();
     const main = $('app');
-    metti(main, el('p', { class: 'carica' }, T.carico));
+    const y = window.scrollY;
+    if (!silenzioso) metti(main, el('p', { class: 'carica' }, T.carico));
     if (!s) { metti(main, el('p', { class: 'vuoto' }, T.motivo_non_autorizzato)); return; }
     try {
       await s.vista(main);
+      if (silenzioso) window.scrollTo(0, y);
     } catch (e) {
       metti(main, el('p', { class: 'vuoto' }, T.carica_errore));
       errore(e);
     }
+    const v = await segno;
+    if (v != null) segnoVisto = v;
+    toccata = false;
+    novita = false;
+    striscia(false);
+  }
+
+  // ------------------------------------------------- aggiornamento automatico
+  // La pagina si ridisegna da sola quando i dati cambiano altrove (un altro dispositivo, un'altra persona,
+  // una correzione fatta dal database) e si ricarica quando esce una nuova versione del sito (chiesto da
+  // Franco il 5/12/2026). Il segno è l'ultima riga del registro delle modifiche (hr.ultima_modifica,
+  // migrazione 27): si controlla ogni 30 secondi, al ritorno sulla scheda e alla chiusura di un pannello.
+  // Mai sotto le mani: con un pannello aperto o un'azione in corso si aspetta; se si è già scritto
+  // qualcosa nella pagina compare la striscia «Aggiorna ora» e decide la persona.
+  let segnoVisto = null, toccata = false, novita = false, nuovaVersione = false, lavori = 0;
+  const sottoMano = () => !!document.querySelector('.velo') || inCorso > 0 || lavori > 0;
+  // scrivere o scegliere qualcosa nella pagina (non nei pannelli): i filtri no, il loro valore resta
+  ['input', 'change', 'drop'].forEach(t => document.addEventListener(t, e => {
+    const x = e.target;
+    if (x && x.closest && x.closest('#app') && !(x.classList && x.classList.contains('filtro'))) toccata = true;
+  }, true));
+  function striscia(mostra) {
+    let b = document.querySelector('.striscia-novita');
+    if (!mostra) { if (b) b.remove(); return; }
+    if (!b) {
+      b = el('div', { class: 'striscia-novita', role: 'status' });
+      document.body.append(b);
+    }
+    metti(b, el('span', {}, nuovaVersione ? T.novita_versione : T.novita_dati),
+      el('button', { class: 'btn piccolo', type: 'button',
+        onclick: () => { if (nuovaVersione) location.reload(); else mostraSezione({ silenzioso: true }); } }, T.aggiorna_ora));
+  }
+  // con un pannello aperto o un'azione in corso (anche un proprio caricamento, che cambia i dati) si aspetta
+  // senza dire niente; se nella pagina si è già scritto qualcosa decide la persona
+  function applicaNovita() {
+    if ((!novita && !nuovaVersione) || sottoMano()) { striscia(false); return; }
+    if (toccata) { striscia(true); return; }
+    if (nuovaVersione) { location.reload(); return; }
+    mostraSezione({ silenzioso: true });
+  }
+  const pronta = () => segnoVisto != null && document.visibilityState === 'visible' &&
+    !document.body.classList.contains('bloccato') && !$('app').hidden;
+  let ultimoSegno = 0;
+  async function controllaNovita(subito) {
+    if (!pronta() || (!subito && Date.now() - ultimoSegno < 5000)) return;
+    ultimoSegno = Date.now();
+    let v;
+    try { v = await rpc('ultima_modifica'); } catch (e) { return; }
+    if (v != null && segnoVisto != null && v > segnoVisto) novita = true;
+    applicaNovita();
+  }
+  // la versione del sito: i ?v= di script e fogli di stile (li mette pubblica.py); nella prova non ci sono
+  const versioneDi = d => Array.from(d.querySelectorAll('script[src], link[href]'))
+    .map(x => x.getAttribute('src') || x.getAttribute('href') || '').filter(u => u.includes('?v=')).sort().join(' ');
+  const versioneQui = versioneDi(document);
+  let ultimaVersione = 0;
+  async function controllaVersione() {
+    if (!versioneQui || nuovaVersione || !pronta() || Date.now() - ultimaVersione < 120000) return;
+    ultimaVersione = Date.now();
+    try {
+      const r = await fetch(location.pathname, { cache: 'no-store' });
+      if (!r.ok) return;
+      const v = versioneDi(new DOMParser().parseFromString(await r.text(), 'text/html'));
+      if (v && v !== versioneQui) { nuovaVersione = true; applicaNovita(); }
+    } catch (e) { /* senza rete si riprova dopo */ }
+  }
+  function avviaControlli() {
+    setInterval(() => { controllaNovita(); controllaVersione(); }, 30000);
+    const torna = () => { controllaNovita(); controllaVersione(); };
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') torna(); });
+    window.addEventListener('focus', torna);
   }
   async function contaDaDecidere() {
     if (!gestore()) return;
@@ -771,9 +854,12 @@
     if (v) v.remove();
     document.removeEventListener('keydown', escPannello);
     if (alChiudere) { const f = alChiudere; alChiudere = null; f(); }
+    // quello che è cambiato mentre il pannello era aperto (anche da qui) si vede appena si chiude
+    if (v) setTimeout(() => controllaNovita(true), 400);
   }
   function apriVelo(pannello, chiusura) {
     chiudiPannello();
+    striscia(false);
     const velo = el('div', { class: 'velo', onclick: e => { if (e.target === velo) chiudiPannello(); } }, pannello);
     document.body.append(velo);
     document.addEventListener('keydown', escPannello);
@@ -1361,7 +1447,12 @@
   }
 
   // carica una o più ricevute nella nota data da «prendiNota» e le fa leggere
-  async function caricaRicevute(files, prendiNota, box, dopo, commessa) {
+  // lavori: finché le ricevute si caricano la pagina non si ridisegna da sola (sparirebbe la coda)
+  async function caricaRicevute(...a) {
+    lavori++;
+    try { return await caricaRicevuteDentro(...a); } finally { lavori--; }
+  }
+  async function caricaRicevuteDentro(files, prendiNota, box, dopo, commessa) {
     if (!files.length) return;
     const lista = el('ul', { class: 'coda' });
     metti(box, lista);
@@ -3073,7 +3164,10 @@
       mostraSezione();
     };
     $('esci').onclick = () => A.esci();
-    if (!avviata) window.addEventListener('hashchange', () => { chiudiPannello(); mostraSezione(); });
+    if (!avviata) {
+      window.addEventListener('hashchange', () => { chiudiPannello(); mostraSezione(); });
+      avviaControlli();
+    }
     avviata = true;
     await contaDaDecidere();
     mostraSezione();
