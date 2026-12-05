@@ -336,6 +336,9 @@
         if (a === 'gestione' && pendenti > 0) {
           b.append(el('span', { class: 'conta', title: T.da_decidere_n(pendenti) }, pendenti));
         }
+        if (a === 'mio' && oreDaConfermare > 0) {
+          b.append(el('span', { class: 'conta', title: T.reg_mancano(oreDaConfermare) }, oreDaConfermare));
+        }
         return b;
       }));
     } else metti(sw, );
@@ -345,6 +348,7 @@
         onclick: () => { location.hash = s.id; } }, T[s.t]);
       if (s.id === 'richieste' && daDecidere > 0 && gestore()) b.append(el('span', { class: 'conta' }, daDecidere));
       if (s.id === 'note' && noteDaApprovare > 0 && gestore()) b.append(el('span', { class: 'conta' }, noteDaApprovare));
+      if (s.id === 'ore' && oreDaConfermare > 0) b.append(el('span', { class: 'conta', title: T.reg_mancano(oreDaConfermare) }, oreDaConfermare));
       nav.append(b);
     }
   }
@@ -440,6 +444,11 @@
     window.addEventListener('focus', torna);
   }
   async function contaDaDecidere() {
+    // le settimane del registro delle ore ancora da confermare (SA, migrazione 30)
+    if (registroPerMe()) {
+      try { registroMio = await rpc('registro_mie'); oreDaConfermare = registroMio.attivo ? registroMio.da_confermare.length : 0; }
+      catch (e) { oreDaConfermare = 0; }
+    }
     if (!gestore()) return;
     try {
       const r = await rpc('richieste_elenco', { solo_stato: 'richiesta' });
@@ -636,18 +645,135 @@
 
   // ========================================================== le mie ore
   let meseOre = meseCorrente();
+  let settimanaOre = null;   // la settimana del registro aperta (null: la più vecchia da confermare, o questa)
   async function vistaOre(main) {
-    const o = await rpc('ore_mese', { pid: profilo.persona.id, mese: meseOre });
+    const [o, reg] = await Promise.all([rpc('ore_mese', { pid: profilo.persona.id, mese: meseOre }),
+      registroPerMe() ? rpc('registro_mie') : null]);
     const voci = [['ore_contratto', 'ore_contratto'], ['ore_festivita', 'festivita'], ['ore_ferie', 'ferie'],
       ['ore_permessi', 'permessi'], ['ore_malattia', 'malattia'], ['ore_congedi', 'congedi'],
       ['ore_altre', 'altre'], ['ore_lavorate', 'lavorate']];
-    metti(main, 
+    let registro = null;
+    if (reg && reg.attivo) {
+      registroMio = reg;
+      oreDaConfermare = reg.da_confermare.length;
+      const questa = lunediDi(oggi());
+      if (reg.inizio > questa) registro = el('div', { class: 'card' }, el('h2', {}, T.reg_titolo), el('p', { class: 'spiega' }, T.reg_parte(data(reg.inizio))));
+      else {
+        registro = await cardRegistro(profilo.persona.id, settimanaOre || reg.da_confermare[0] || questa, {
+          spiega: T.reg_spiega,
+          cambia: l => { settimanaOre = l; },
+          dopo: async conferma => { if (conferma) settimanaOre = null; await contaDaDecidere(); mostraSezione(); } });
+      }
+    }
+    metti(main,
       el('div', { class: 'sezione-testa' },
-        el('div', {}, el('h1', {}, T.sez_ore), el('p', { class: 'spiega' }, T.ore_spiega)),
+        el('div', {}, el('h1', {}, T.sez_ore), el('p', { class: 'spiega' }, registro ? T.ore_spiega_registro : T.ore_spiega),
+          registro && oreDaConfermare ? el('p', { class: 'msg err' }, T.reg_mancano(oreDaConfermare)) : null),
         el('div', { class: 'strumenti' }, selectMese(meseOre, e => { meseOre = e.target.value; mostraSezione(); }))),
-      el('div', { class: 'card' }, tabella(['', { t: T.ore_n, c: 'num' }], voci.map(([t, k]) =>
-        el('tr', {}, el('td', {}, k === 'lavorate' ? el('strong', {}, T[t]) : T[t]),
-          el('td', { class: 'num' }, k === 'lavorate' ? el('strong', {}, num(o[k])) : num(o[k])))))));
+      registro,
+      el('div', { class: 'card' }, registro ? el('h2', {}, T.ore_del_mese) : null,
+        tabella(['', { t: T.ore_n, c: 'num' }], voci.map(([t, k]) =>
+          el('tr', {}, el('td', {}, k === 'lavorate' ? el('strong', {}, T[t]) : T[t]),
+            el('td', { class: 'num' }, k === 'lavorate' ? el('strong', {}, num(o[k])) : num(o[k]))))),
+        Number(o.giorni_registro) ? el('p', { class: 'spiega' }, T.reg_mese_nota(Number(o.giorni_registro))) : null));
+  }
+
+  // ========================================================== registro delle ore (SA, migrazione 30)
+  // Una settimana del registro: per ogni giorno le ore previste (contratto meno assenze approvate,
+  // festività a zero) e le ore lavorate, già scritte uguali alle previste: si cambiano solo i giorni andati
+  // diversamente. A settimana finita si conferma; dopo, corregge solo l'ufficio personale. La usano la
+  // persona («Le mie ore») e l'ufficio personale («Presenze»).
+  let registroMio = null, oreDaConfermare = 0;
+  const registroPerMe = () => dipendente()
+    && (societa.find(s => s.id === (profilo.persona || {}).societa) || {}).registro_ore === 'giornaliero';
+  const piuGiorni = (iso, n) => { const d = new Date(iso + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+  const lunediDi = iso => piuGiorni(iso, -((new Date(iso + 'T00:00:00Z').getUTCDay() + 6) % 7));
+  const giornoBreve = iso => new Date(iso + 'T00:00:00').toLocaleDateString(loc(), { weekday: 'short', day: 'numeric', month: 'numeric' });
+  const leggiOre = v => { const s = String(v).trim().replace(',', '.'); const n = Number(s);
+    return s === '' || !isFinite(n) || n < 0 || n > 24 ? null : Math.round(n * 100) / 100; };
+
+  async function cardRegistro(pid, lunedi, opz) {
+    const s = await rpc('registro_settimana', { pid, lunedi });
+    const box = el('div', { class: 'card' });
+    const msg = el('p', { class: 'msg', role: 'status' });
+    const valore = d => Number(d.ore != null ? d.ore : d.previste);
+    const vai = async l => {
+      try { box.replaceWith(await cardRegistro(pid, l, opz)); if (opz.cambia) opz.cambia(l); } catch (e) { errore(e); }
+    };
+    const totale = el('strong', {});
+    const salva = el('button', { class: 'btn', type: 'button', disabled: true, onclick: () => invia(false) }, T.reg_salva);
+    const campi = s.giorni.map(d => {
+      const inp = el('input', { type: 'text', inputmode: 'decimal', class: 'ore-giorno', autocomplete: 'off',
+        value: d.rapporto ? num(valore(d)) : '', disabled: !s.puoi_modificare || d.futuro || !d.rapporto,
+        'aria-label': `${T.reg_lavorate} ${giornoBreve(d.giorno)}` });
+      inp.addEventListener('input', aggiorna);
+      return inp;
+    });
+    // le ore cambiate rispetto a quelle già scritte (o previste); null se un campo non va
+    function cambiate() {
+      const ore = {};
+      for (let i = 0; i < s.giorni.length; i++) {
+        if (campi[i].disabled) continue;
+        const n = leggiOre(campi[i].value);
+        if (n == null) return null;
+        if (n !== valore(s.giorni[i])) ore[s.giorni[i].giorno] = n;
+      }
+      return ore;
+    }
+    function aggiorna() {
+      const ore = cambiate();
+      campi.forEach(c => c.classList.toggle('errato', !c.disabled && leggiOre(c.value) == null));
+      totale.textContent = num(s.giorni.reduce((t, d, i) => t + (d.rapporto ? (leggiOre(campi[i].value) || 0) : 0), 0));
+      salva.disabled = !ore || !Object.keys(ore).length;
+      metti(msg); msg.className = 'msg';
+      if (!ore) { msg.textContent = T.reg_ore_non_valide; msg.className = 'msg err'; }
+    }
+    async function invia(conferma) {
+      const ore = cambiate();
+      if (!ore) { msg.textContent = T.reg_ore_non_valide; msg.className = 'msg err'; return; }
+      lavori++;
+      try {
+        await rpc('registro_salva', { pid, lunedi: s.lunedi, ore, conferma });
+        avviso(conferma ? T.reg_confermata_ok : T.salvato);
+        lavori--;
+        if (opz.dopo) await opz.dopo(conferma); else await vai(s.lunedi);
+      } catch (e) {
+        lavori--;
+        msg.textContent = messaggioErrore(e); msg.className = 'msg err';
+      }
+    }
+    const dopoConferma = d => s.confermata && d.modificato_il && new Date(d.modificato_il) > new Date(s.confermata_il);
+    const nota = d => !d.rapporto ? T.reg_fuori : d.festivo ? d.festivo
+      : d.assenze.map(a => `${nomeTipo(null, a.tipo)} ${num(a.ore)} h`).join(', ');
+    const righe = s.giorni.map((d, i) => el('tr', {},
+      el('td', {}, giornoBreve(d.giorno)),
+      el('td', { class: 'num' }, d.rapporto ? num(d.previste) : '–'),
+      el('td', {}, el('span', { class: 'sotto' }, nota(d)),
+        dopoConferma(d) ? el('span', { class: 'sotto attenzione' }, T.reg_corretto(d.modificato_da, data(d.modificato_il))) : null),
+      el('td', { class: 'num' }, campi[i])));
+    righe.push(el('tr', {}, el('td', {}, el('strong', {}, T.reg_totale)),
+      el('td', { class: 'num' }, el('strong', {}, num(s.giorni.reduce((t, d) => t + Number(d.previste), 0)))),
+      el('td', {}), el('td', { class: 'num' }, totale)));
+    const stato = s.confermata ? el('span', { class: 'stato approvata' }, T.reg_confermata(data(s.confermata_il)))
+      : s.puoi_confermare ? el('span', { class: 'stato richiesta' }, T.reg_da_confermare)
+        : s.lunedi === lunediDi(s.oggi) ? el('span', { class: 'stato info' }, T.reg_in_corso) : null;
+    metti(box,
+      el('div', { class: 'registro-testa' },
+        el('h2', {}, opz.titolo || T.reg_titolo),
+        el('div', { class: 'registro-nav' },
+          el('button', { class: 'btn piccolo', type: 'button', disabled: !s.precedente, 'aria-label': T.reg_precedente,
+            title: T.reg_precedente, onclick: () => vai(s.precedente) }, '‹'),
+          el('strong', {}, T.reg_settimana(data(s.lunedi), data(piuGiorni(s.lunedi, 6)))),
+          el('button', { class: 'btn piccolo', type: 'button', disabled: !s.successiva, 'aria-label': T.reg_successiva,
+            title: T.reg_successiva, onclick: () => vai(s.successiva) }, '›')),
+        stato),
+      opz.spiega ? el('p', { class: 'spiega' }, opz.spiega) : null,
+      tabella([T.reg_giorno, { t: T.reg_previste, c: 'num' }, '', { t: T.reg_lavorate, c: 'num' }], righe),
+      s.puoi_modificare || s.puoi_confermare ? el('div', { class: 'azioni-modulo' },
+        s.puoi_confermare ? conConferma(T.reg_conferma, T.reg_conferma_chiedi, () => invia(true), 'primary') : null,
+        s.puoi_modificare ? salva : null, msg) : null);
+    aggiorna();
+    return box;
   }
 
   // ========================================================= richieste
@@ -1246,6 +1372,193 @@
       el('div', { class: 'azioni-modulo' }, invia, msg));
   }
 
+  // ----- buste paga del mese da un solo PDF (migrazione 29, chiesto da Franco il 5/12/2026)
+  // Il consulente del lavoro della SRL manda ogni mese un PDF con tutte le buste (più riepiloghi e F24).
+  // Qui si sceglie il file: la pagina trova la busta di ogni dipendente (cedolini.js, dal codice fiscale),
+  // mostra cosa ha trovato e, alla conferma, carica ogni busta nella scheda del dipendente (solo le sue
+  // pagine, divise con pdf-lib) con i saldi di ferie e permessi. Il PDF intero non si carica.
+  const PDFLIB = 'vendor/pdf-lib-1.17.1/pdf-lib.min.js';
+  let pdfLibPronto = null;
+  function caricaPdfLib() {
+    if (!pdfLibPronto) {
+      pdfLibPronto = new Promise((ok, ko) => {
+        if (window.PDFLib) { ok(window.PDFLib); return; }
+        const s = document.createElement('script');
+        s.src = PDFLIB;
+        s.onload = () => (window.PDFLib ? ok(window.PDFLib) : ko(new Error('pdflib')));
+        s.onerror = () => ko(new Error('pdflib'));
+        document.head.append(s);
+      });
+      pdfLibPronto.catch(() => { pdfLibPronto = null; });
+    }
+    return pdfLibPronto;
+  }
+  // i titoli delle buste sono sempre in italiano (la SRL), qualunque sia la lingua della pagina:
+  // così la stessa busta caricata due volte si riconosce
+  const titoloBusta = (mese, aggiuntiva) => aggiuntiva
+    ? `Cedolino ${aggiuntiva} ${mese.slice(0, 4)}`
+    : `Cedolino ${new Date(mese + '-01T00:00:00').toLocaleDateString('it-IT', { month: 'long', year: 'numeric' })}`;
+
+  function moduloBuste(persone, docs, dopo) {
+    const socs = societaPer('ufficio_personale', 'consulente').filter(s => s.buste_paga === 'lettura');
+    if (!socs.length) return null;
+    const dip = persone.filter(p => p.dipendente && socs.some(s => s.id === p.societa)
+      && (p.gestisci || (consulente() && ha('consulente', p.societa))));
+    if (!dip.length) return null;
+    const perCf = new Map(dip.filter(p => p.codice_fiscale).map(p => [p.codice_fiscale.toUpperCase(), p]));
+    const file = el('input', { type: 'file', accept: 'application/pdf' });
+    const msg = el('p', { class: 'msg', role: 'status' });
+    const esito = el('div', {});
+    let lettura = null;   // { byte, nome, buste: [...] }
+
+    const saldoTesto = (s, u) => !s ? '–' : (s.quadra ? `${num(s.saldo)} ${u}` : T.bu_non_torna);
+    function mostra() {
+      if (!lettura) { metti(esito); return; }
+      const { buste } = lettura;
+      if (!buste.length) { metti(esito, el('p', { class: 'msg err' }, T.bu_nessuna)); return; }
+      const righe = buste.map(b => {
+        const sel = el('select', { 'aria-label': T.persona, onchange: () => { b.pid = sel.value || null; aggiorna(); } },
+          el('option', { value: '' }, T.bu_scegli),
+          dip.map(p => el('option', { value: p.id, selected: p.id === b.pid }, `${p.cognome} ${p.nome}`)));
+        const prendi = el('input', { type: 'checkbox', checked: b.prendi, 'aria-label': T.bu_carica_questa,
+          onchange: () => { b.prendi = prendi.checked; aggiorna(); } });
+        const sost = el('input', { type: 'checkbox', checked: b.sostituisci, onchange: () => { b.sostituisci = sost.checked; aggiorna(); } });
+        b.nodoStato = el('td', {});
+        b.aggiornaRiga = () => {
+          const g = b.pid && dip.find(p => p.id === b.pid);
+          b.esiste = !!g && docs.some(d => d.persona_id === b.pid && d.categoria === 'cedolino'
+            && (d.mese || '').slice(0, 7) === b.mese && (d.titolo || '').trim().toLowerCase() === b.titolo.toLowerCase());
+          prendi.disabled = !b.pid || b.fatto;
+          if (!b.pid) prendi.checked = b.prendi = false;
+          metti(b.nodoStato,
+            b.fatto ? el('span', { class: 'stato approvata' }, T.bu_fatto)
+              : b.errore ? el('span', { class: 'msg err' }, b.errore)
+                : !b.pid ? el('span', { class: 'sotto' }, b.cf ? T.bu_non_trovato(b.nome || b.cf) : T.bu_scegli)
+                  : b.esiste ? el('label', { class: 'spunta' }, sost, T.bu_sostituisci) : el('span', { class: 'sotto' }, T.bu_nuova));
+        };
+        return el('tr', {},
+          el('td', {}, prendi),
+          el('td', {}, T.bu_pagine(b.pagine.map(i => i + 1).join(', '))),
+          el('td', {}, sel, b.nome ? el('div', { class: 'sotto' }, T.bu_nel_pdf(b.nome)) : null),
+          el('td', {}, b.titolo),
+          el('td', { class: 'num', style: 'white-space:nowrap' }, saldoTesto(b.ferie, T.bu_gg)),
+          el('td', { class: 'num', style: 'white-space:nowrap' }, saldoTesto(b.rol, T.bu_ore)),
+          b.nodoStato);
+      });
+      const quante = () => buste.filter(b => b.prendi && b.pid && !b.fatto && (!b.esiste || b.sostituisci)).length;
+      const vai = el('button', { class: 'btn primary', type: 'button', onclick: () => carica() }, '');
+      const via = el('button', { class: 'btn', type: 'button', onclick: () => { lettura = null; file.value = ''; metti(msg); mostra(); } }, T.annulla);
+      const esitoMsg = el('p', { class: 'msg', role: 'status' });
+      const azioni = el('div', { class: 'azioni-modulo' }, vai, via, esitoMsg);
+      function aggiorna() {
+        buste.forEach(b => b.aggiornaRiga());
+        const n = quante();
+        vai.textContent = T.bu_carica(n);
+        vai.disabled = n === 0;
+      }
+      async function carica() {
+        vai.disabled = true; via.disabled = true;
+        lavori++;
+        try {
+          const PDFLib = await caricaPdfLib();
+          const sorgente = await PDFLib.PDFDocument.load(lettura.byte.slice());
+          const da = buste.filter(b => b.prendi && b.pid && !b.fatto && (!b.esiste || b.sostituisci));
+          let fatte = 0;
+          for (const b of da) {
+            esitoMsg.textContent = T.bu_in_corso(fatte + 1, da.length); esitoMsg.className = 'msg';
+            const caso = Array.from(crypto.getRandomValues(new Uint8Array(4)), x => x.toString(16).padStart(2, '0')).join('');
+            const percorso = `${b.pid}/${b.mese}-cedolino-${caso}.pdf`;
+            let caricato = false;
+            try {
+              const byte = await Cedolini.dividi(PDFLib, sorgente, b.pagine);
+              const { error } = await sb.storage.from(C.BUCKET).upload(percorso, new Blob([byte], { type: 'application/pdf' }),
+                { contentType: 'application/pdf', upsert: false });
+              if (error) throw error;
+              caricato = true;
+              const saldi = {};
+              if (b.ferie && b.ferie.quadra) saldi.ferie = b.ferie;
+              if (b.rol && b.rol.quadra) saldi.rol = b.rol;
+              const r = await rpc('cedolino_registra', { pid: b.pid, mese_busta: b.mese + '-01', percorso_file: percorso,
+                titolo_doc: b.titolo, saldi_letti: saldi, sostituisci: !!b.sostituisci });
+              // i file della busta sostituita (li toglie chi può; per gli altri restano senza documento, illeggibili)
+              if (r && r.vecchi && r.vecchi.length) await sb.storage.from(C.BUCKET).remove(r.vecchi).catch(() => {});
+              b.fatto = true; b.errore = null; fatte++;
+              // se poi si sceglie un altro PDF senza ridisegnare la pagina, questa busta risulta già caricata
+              docs.push({ persona_id: b.pid, categoria: 'cedolino', mese: b.mese + '-01', titolo: b.titolo });
+            } catch (x) {
+              if (caricato) await sb.storage.from(C.BUCKET).remove([percorso]).catch(() => {});
+              b.errore = messaggioErrore(x);
+            }
+            b.aggiornaRiga();
+          }
+          const ko = da.length - fatte;
+          esitoMsg.textContent = ko ? T.bu_esito_ko(fatte, ko) : T.bu_esito(fatte);
+          esitoMsg.className = 'msg ' + (ko ? 'err' : 'ok');
+          if (fatte) avviso(T.bu_esito(fatte));
+        } catch (x) {
+          esitoMsg.textContent = messaggioErrore(x); esitoMsg.className = 'msg err';
+        } finally {
+          lavori--;
+          via.disabled = false;
+          aggiorna();
+          // dopo un caricamento «Annulla» non ha più senso: «Fine» chiude e ridisegna la pagina con le buste
+          // nuove nell'elenco (le altre righe si possono ancora caricare prima)
+          if (buste.some(b => b.fatto) && via.isConnected) {
+            via.replaceWith(el('button', { class: 'btn' + (quante() ? '' : ' primary'), type: 'button',
+              onclick: () => { lettura = null; file.value = ''; metti(msg); dopo(); } }, T.bu_fine));
+          }
+        }
+      }
+      metti(esito,
+        tabella(['', T.bu_col_pagine, T.persona, T.titolo_doc, { c: 'num', t: T.bu_col_ferie }, { c: 'num', t: T.bu_col_rol },
+          T.bu_col_stato], righe),
+        el('p', { class: 'spiega' }, T.bu_spiega_saldi),
+        azioni);
+      aggiorna();
+    }
+
+    file.addEventListener('change', async () => {
+      const fl = file.files[0];
+      lettura = null; mostra();
+      if (!fl) return;
+      if (!(fl.type === 'application/pdf' || /\.pdf$/i.test(fl.name))) { msg.textContent = T.bu_solo_pdf; msg.className = 'msg err'; return; }
+      if (fl.size > 30 * 1024 * 1024) { msg.textContent = T.bu_troppo; msg.className = 'msg err'; return; }
+      msg.textContent = T.bu_leggo; msg.className = 'msg';
+      try {
+        const byte = new Uint8Array(await fl.arrayBuffer());
+        const pdfjs = await caricaPdfjs();
+        // pdf.js si prende il buffer che riceve: gli si passa una copia, l'originale serve per dividere
+        const caricamento = pdfjs.getDocument({ data: byte.slice(), wasmUrl: new URL(PDFJS + 'wasm/', location.href).href,
+          enableXfa: false, isEvalSupported: false });
+        let pagine;
+        try { pagine = await Cedolini.testo(await caricamento.promise); } finally { caricamento.destroy(); }
+        const meseFile = Cedolini.meseDaNome(fl.name);
+        const buste = Cedolini.buste(pagine).map(b => {
+          const p = perCf.get(b.cf);
+          const mese = b.mese || meseFile || oggi().slice(0, 7);
+          return { ...b, mese, pid: p ? p.id : null, prendi: !!p, sostituisci: false,
+            titolo: titoloBusta(mese, b.aggiuntiva) };
+        });
+        lettura = { byte, nome: fl.name, buste };
+        msg.textContent = T.bu_trovate(buste.length, buste.filter(b => b.pid).length); msg.className = 'msg';
+        caricaPdfLib().catch(() => {});
+      } catch (x) {
+        msg.textContent = T.bu_non_leggo; msg.className = 'msg err';
+      }
+      mostra();
+    });
+
+    return el('div', {},
+      el('h3', { style: 'margin-top:0' }, T.bu_titolo),
+      el('p', { class: 'spiega' }, T.bu_spiega(socs.map(s => s.nome).join(', '))),
+      el('div', { class: 'modulo' }, campo(T.bu_file, file, null, 'largo')),
+      msg, esito);
+  }
+  const moduloBusteCard = (persone, docs) => {
+    const m = moduloBuste(persone, docs, () => mostraSezione());
+    return m ? el('div', { class: 'card' }, m) : null;
+  };
+
   // filtri della pagina Documenti: azienda, persona, anno e mese (restano finché la pagina è aperta)
   const filtriArchivio = { societa: '', persona: '', anno: '', mese: '' };
   const nomeMese = i => new Date(2026, i, 1).toLocaleDateString(loc(), { month: 'long' });
@@ -1270,6 +1583,7 @@
     // i filtri stanno sopra l'elenco, sotto il box per caricare (chiesto da Franco)
     metti(main, 
       el('div', { class: 'sezione-testa' }, el('h1', {}, T.sez_archivio)),
+      moduloBusteCard(conDocumenti, docs),
       el('div', { class: 'card' }, moduloCarica(conDocumenti, () => mostraSezione()) || el('p', { class: 'spiega' }, T.solo_lettura)),
       el('div', { class: 'card' },
         el('div', { class: 'filtri' },
@@ -1284,6 +1598,7 @@
 
   // ========================================================== presenze
   let socPresenze = null, mesePresenze = null;
+  let regAperto = null;   // la settimana del registro aperta in Presenze: { soc, pid, lunedi }
   async function vistaPresenze(main) {
     const ammesse = societaPer('ufficio_personale', 'consulente');
     if (!ammesse.length) { metti(main, el('p', { class: 'vuoto' }, T.nessuno)); return; }
@@ -1316,7 +1631,49 @@
       for (const r of pr.righe) csv.push([r.cognome, r.nome, ident(r), ...colonne.map(([, k]) => n(r[k])), dettaglio(r)]);
       scaricaCsv(`presenze-${socPresenze}-${mesePresenze.slice(0, 7)}.csv`, csv);
     };
-    metti(main, 
+    // registro delle ore (SA, migrazione 30): per chi vale, quali settimane mancano; si apre la settimana
+    // di una persona per vederla o correggerla
+    let pannelloRegistro = null;
+    if ((societa.find(x => x.id === socPresenze) || {}).registro_ore === 'giornaliero') {
+      const elenco = await rpc('registro_elenco', { soc: socPresenze });
+      const sotto = el('div', {});
+      const questa = lunediDi(oggi());
+      const apri = async (p, l) => {
+        regAperto = { soc: socPresenze, pid: p.persona_id, lunedi: l };
+        try {
+          metti(sotto, await cardRegistro(p.persona_id, l, { titolo: `${T.reg_titolo} · ${p.cognome} ${p.nome}`,
+            spiega: T.reg_spiega_ufficio, cambia: x => { regAperto.lunedi = x; }, dopo: () => mostraSezione() }));
+          if (sotto.isConnected) sotto.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+        } catch (e) { errore(e); }
+      };
+      const righeReg = elenco.map(p => {
+        const acceso = el('input', { type: 'checkbox', checked: p.attivo, disabled: !p.puoi_cambiare,
+          'aria-label': `${T.reg_col_attivo}: ${p.cognome} ${p.nome}`,
+          onchange: async () => {
+            try { await rpc('registro_imposta', { pid: p.persona_id, acceso: acceso.checked }); avviso(T.salvato); mostraSezione(); }
+            catch (e) { acceso.checked = !acceso.checked; errore(e); }
+          } });
+        const mancano = p.da_confermare || [];
+        return el('tr', {},
+          el('td', {}, el('strong', {}, `${p.cognome} ${p.nome}`)),
+          el('td', {}, el('label', { class: 'spunta' }, acceso, ' ', p.attivo ? T.reg_acceso : T.reg_spento)),
+          el('td', {}, !p.attivo ? '–' : mancano.length
+            ? el('div', { class: 'registro-settimane' }, mancano.slice(0, 6).map(l =>
+              el('button', { class: 'btn piccolo', type: 'button', title: T.reg_settimana(data(l), data(piuGiorni(l, 6))),
+                onclick: () => apri(p, l) }, data(l))),
+              mancano.length > 6 ? el('span', { class: 'sotto' }, T.reg_altre(mancano.length - 6)) : null)
+            : el('span', { class: 'sotto' }, T.reg_nessuna)),
+          el('td', {}, p.attivo ? el('button', { class: 'btn piccolo', type: 'button',
+            onclick: () => apri(p, mancano[0] || (p.inizio > questa ? p.inizio : questa)) }, T.reg_apri) : null));
+      });
+      pannelloRegistro = [el('div', { class: 'card' }, el('h2', {}, T.reg_titolo), el('p', { class: 'spiega' }, T.reg_elenco_spiega),
+        tabella([T.persona, T.reg_col_attivo, T.reg_col_mancano, ''], righeReg)), sotto];
+      if (regAperto && regAperto.soc === socPresenze) {
+        const p = elenco.find(x => x.persona_id === regAperto.pid);
+        if (p && p.attivo) await apri(p, regAperto.lunedi); else regAperto = null;
+      }
+    }
+    metti(main,
       el('div', { class: 'sezione-testa' },
         el('div', {}, el('h1', {}, T.sez_presenze), el('p', { class: 'spiega' }, T.presenze_spiega)),
         el('div', { class: 'strumenti' },
@@ -1325,7 +1682,8 @@
             ammesse.map(s => el('option', { value: s.id, selected: s.id === socPresenze }, s.nome))) : null,
           selectMese(mesePresenze, e => { mesePresenze = e.target.value; mostraSezione(); }),
           el('button', { class: 'btn', type: 'button', onclick: esporta, disabled: !pr.righe.length }, T.esporta))),
-      el('div', { class: 'card' }, tabella([T.persona, ...colonne.map(([t]) => ({ t: T[t], c: 'num' })), T.dettaglio], righe)));
+      el('div', { class: 'card' }, tabella([T.persona, ...colonne.map(([t]) => ({ t: T[t], c: 'num' })), T.dettaglio], righe)),
+      pannelloRegistro);
   }
   function scaricaCsv(nome, righe) {
     const cella = c => { const s = c == null ? '' : String(c); return /[;"\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
