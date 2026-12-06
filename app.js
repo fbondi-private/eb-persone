@@ -254,6 +254,12 @@
   const collaboratore = () => !!(profilo.persona && profilo.persona.collaboratore);
   const gestore = () => ha('ufficio_personale');
   const consulente = () => ha('consulente');
+  // sponsor licence UK (migrazione 39): la società lo dice in societa_elenco; la gestiscono l'ufficio personale e il
+  // ruolo «sponsor» (il Level 1 user), solo per quella società
+  const CAT_SPONSOR = ['immigrazione', 'diritto_lavoro', 'job_description', 'qualifiche', 'selezione', 'pagamenti', 'diritti'];
+  const socSponsor = id => !!(societa.find(s => s.id === id) || {}).sponsor;
+  const puoSponsor = () => societa.some(s => s.attiva && s.sponsor && (ha('ufficio_personale', s.id) || ha('sponsor', s.id)));
+  const mieiDati = () => dipendente() && !!profilo.persona && socSponsor(profilo.persona.societa);
   const societaPer = (...ruoli) => societa.filter(s => s.attiva && profilo.ruoli.some(x =>
     ruoli.includes(x.ruolo) && (x.societa == null || x.societa === s.id)));
   const nomeSocieta = id => (societa.find(s => s.id === id) || {}).nome || id || '–';
@@ -281,6 +287,8 @@
     { id: 'disponibilita', area: 'mio', t: 'sez_disponibilita', se: collaboratore, vista: vistaDisponibilita },
     { id: 'documenti', area: 'mio', t: 'sez_documenti', se: () => dipendente() || collaboratore(), vista: vistaDocumenti },
     { id: 'ore', area: 'mio', t: 'sez_ore', se: dipendente, vista: vistaOre },
+    // sponsor licence UK (migrazione 39): recapiti con lo storico e dati del visto, per i dipendenti della società sponsor
+    { id: 'mieidati', area: 'mio', t: 'sez_miei_dati', se: () => mieiDati(), vista: vistaMieiDati },
     // note spese: le proprie (dipendenti e direzione) e quelle di tutti (ufficio personale, consulente)
     { id: 'spese', area: 'mio', t: 'sez_spese', se: () => puoNoteSpese(), vista: vistaSpese },
     { id: 'richieste', area: 'gestione', t: 'sez_richieste', se: () => gestore() || consulente(), vista: vistaRichieste },
@@ -291,6 +299,8 @@
     { id: 'persone', area: 'gestione', t: 'sez_persone', se: () => gestore() || consulente(), vista: vistaPersone },
     { id: 'archivio', area: 'gestione', t: 'sez_archivio', se: () => gestore() || consulente(), vista: vistaArchivio },
     { id: 'presenze', area: 'gestione', t: 'sez_presenze', se: () => gestore() || consulente(), vista: vistaPresenze },
+    { id: 'sponsor', area: 'gestione', t: 'sez_sponsor', se: () => puoSponsor(), vista: vistaSponsor },
+    { id: 'obblighi', area: 'gestione', t: 'sez_obblighi', se: () => puoSponsor(), vista: vistaObblighi },
     { id: 'riepilogo', area: 'gestione', t: 'sez_riepilogo', se: () => ha('direzione'), vista: vistaRiepilogo },
   ];
   const visibili = () => SEZIONI.filter(s => s.se());
@@ -2156,11 +2166,18 @@
     const socs = societaPer('ufficio_personale');
     const globale = profilo.ruoli.some(x => x.ruolo === 'ufficio_personale' && x.societa == null);
     if (p.gestisci && socs.length) {
+      // sponsor (migrazione 39): solo per un dipendente di una società con la sponsor licence, e solo per quella
+      const conSponsor = p.dipendente && !p.collaboratore && socs.some(s => s.sponsor && s.id === p.societa);
       const quale = el('select', { 'aria-label': T.ruolo },
-        ['consulente', 'direzione', 'ufficio_personale'].map(v => el('option', { value: v }, T['ruolo_' + v])));
-      const soc = el('select', { 'aria-label': T.societa },
-        socs.map(s => el('option', { value: s.id, selected: s.id === p.societa }, s.nome)),
-        globale ? el('option', { value: '' }, T.tutte_le_societa) : null);
+        ['consulente', 'direzione', 'ufficio_personale'].concat(conSponsor ? ['sponsor'] : []).map(v => el('option', { value: v }, T['ruolo_' + v])));
+      const soc = el('select', { 'aria-label': T.societa });
+      const riempiSoc = () => {
+        const sp = quale.value === 'sponsor';
+        metti(soc, ...socs.filter(s => !sp || s.sponsor).map(s => el('option', { value: s.id, selected: s.id === p.societa }, s.nome)),
+          globale && !sp ? el('option', { value: '' }, T.tutte_le_societa) : null);
+      };
+      riempiSoc();
+      quale.addEventListener('change', riempiSoc);
       const spiega = el('p', { class: 'spiega' });
       const perRuolo = () => { spiega.textContent = T['ruolo_spiega_' + quale.value]; };
       quale.addEventListener('change', perRuolo);
@@ -2222,7 +2239,8 @@
   }
 
   // nella scheda i documenti si raggruppano per tipo: contratti e Unilav in cima, i cedolini (tanti) in fondo
-  const ORDINE_DOC = ['contratto', 'policy', 'altro', 'fattura', 'cu', 'cedolino'];
+  const ORDINE_DOC = ['contratto', 'immigrazione', 'diritto_lavoro', 'job_description', 'qualifiche', 'selezione', 'diritti',
+    'policy', 'altro', 'fattura', 'cu', 'pagamenti', 'cedolino'];
   const gruppiDocumenti = docs => ORDINE_DOC.map(c => [c, docs.filter(d => d.categoria === c)])
     .concat([['', docs.filter(d => !ORDINE_DOC.includes(d.categoria))]]).filter(([, l]) => l.length);
   async function disegnaDocumentiPersona(p, box) {
@@ -2237,7 +2255,9 @@
   }
 
   // ========================================================== documenti
-  function elencoDocumenti(docs, conPersona, dopo) {
+  // puoTogliere: per il ruolo sponsor, solo le categorie dell'Appendix D (di norma: l'ufficio personale)
+  function elencoDocumenti(docs, conPersona, dopo, puoTogliere) {
+    const togli = puoTogliere || (() => gestore());
     const righe = docs.map(d => el('tr', {},
       conPersona ? el('td', {}, d.persona) : null,
       el('td', {}, d.titolo, el('span', { class: 'sotto' }, T['cat_' + d.categoria] +
@@ -2247,7 +2267,7 @@
         d.presa_visione_richiesta ? el('span', { class: 'sotto' }, d.presa_visione_il ? T.presa_visione_il(data(d.presa_visione_il)) : T.da_leggere) : null),
       el('td', { class: 'azioni' },
         el('button', { class: 'btn piccolo', type: 'button', onclick: () => apriDocumento(d) }, T.apri),
-        gestore() ? conConferma(T.togli, T.conferma_togli, async () => {
+        togli(d) ? conConferma(T.togli, T.conferma_togli, async () => {
           try {
             const perc = await rpc('togli_documento', { doc: d.id });
             await sb.storage.from(C.BUCKET).remove([perc]);
@@ -2261,12 +2281,16 @@
   }
 
   // carica un file per una delle persone elencate
-  function moduloCarica(persone, dopo) {
+  // opz.categorie: solo queste (la scheda Sponsorship carica le carte dell'Appendix D, anche per il ruolo sponsor)
+  function moduloCarica(persone, dopo, opz) {
+    opz = opz || {};
     const scelte = persone.filter(x => x.gestisci || (consulente() && ha('consulente', x.societa) && x.dipendente));
     if (!scelte.length) return null;
-    // collaboratore esterno: contratto, fatture, altro (mai cedolini, CU o regolamenti aziendali)
-    const categoriePer = x => x && x.collaboratore ? ['contratto', 'fattura', 'altro']
-      : gestore() ? ['cedolino', 'cu', 'contratto', 'policy', 'altro'] : ['cedolino', 'cu'];
+    // collaboratore esterno: contratto, fatture, altro (mai cedolini, CU o regolamenti aziendali); dipendenti della
+    // società sponsor: anche le categorie dell'Appendix D (migrazione 39)
+    const categoriePer = x => opz.categorie ? opz.categorie : x && x.collaboratore ? ['contratto', 'fattura', 'altro']
+      : gestore() ? ['cedolino', 'cu', 'contratto', 'policy', 'altro'].concat(x && x.dipendente && socSponsor(x.societa) ? CAT_SPONSOR : [])
+      : ['cedolino', 'cu'];
     const selP = el('select', {}, scelte.map(x => el('option', { value: x.id }, `${x.cognome} ${x.nome}`)));
     const cat = el('select', {});
     const riempiCategorie = () => {
@@ -2278,7 +2302,9 @@
     const mese = el('select', {}, el('option', { value: '' }, '–'),
       mesi().map(m => el('option', { value: m.v, selected: m.v === mesi(14, 2)[3].v }, m.t)));
     const titolo = el('input', { type: 'text', maxlength: '120', required: true });
-    const vis = el('input', { type: 'checkbox', checked: true, disabled: !gestore() });
+    // i documenti della selezione (anche di altri candidati) di norma non li vede il dipendente
+    const vis = el('input', { type: 'checkbox', checked: true, disabled: !(gestore() || opz.categorie) });
+    const visPerCategoria = () => { vis.checked = cat.value !== 'selezione'; };
     const visione = el('input', { type: 'checkbox', disabled: !gestore() });
     const file = el('input', { type: 'file', accept: 'application/pdf,image/jpeg,image/png', required: true });
     const msg = el('p', { class: 'msg', role: 'status' });
@@ -2290,9 +2316,11 @@
       titolo.value = [T['cat_' + cat.value], m].filter(Boolean).join(' ');
     };
     cat.addEventListener('change', proponiTitolo);
+    cat.addEventListener('change', visPerCategoria);
     mese.addEventListener('change', proponiTitolo);
-    selP.addEventListener('change', () => { riempiCategorie(); proponiTitolo(); });
+    selP.addEventListener('change', () => { riempiCategorie(); proponiTitolo(); visPerCategoria(); });
     proponiTitolo();
+    visPerCategoria();
     const invia = el('button', { class: 'btn primary', type: 'submit' }, T.carica);
     return el('form', { onsubmit: async e => {
       e.preventDefault();
@@ -2329,6 +2357,353 @@
         el('label', { class: 'campo spunta' }, vis, T.visibile_dip),
         el('label', { class: 'campo spunta' }, visione, T.chiedi_visione)),
       el('div', { class: 'azioni-modulo' }, invia, msg));
+  }
+
+  // ========================================================== sponsor licence UK (migrazioni 39-40)
+  // Per la società con la sponsor licence (Eduversal Ltd): l'ufficio personale e il ruolo «sponsor» (il Level 1
+  // user) tengono i dati del visto, i controlli del diritto al lavoro, i recapiti con lo storico e i documenti
+  // dell'Appendix D; la persona vede i suoi in «I miei dati». Le comunicazioni all'Home Office si fanno a mano nel
+  // Sponsor Management System: qui ci sono gli avvisi e la guida agli obblighi. Chiesto da Franco il 6/12/2026.
+  const LIVELLO_STATO = { scaduto: 'rifiutata', rosso: 'rifiutata', arancio: 'richiesta', giallo: 'info' };
+  const VISTI = ['skilled_worker', 'senior_specialist', 'scale_up', 'altro'];
+  // [chiave, testo, tipo del campo, attributi, classe]
+  const CAMPI_SP = [
+    ['tipo_visto', 'sp_tipo_visto', 'visto'],
+    ['cos_numero', 'sp_cos_numero', 'text', { required: true, maxlength: '24', autocapitalize: 'characters' }],
+    ['cos_assegnato_il', 'sp_cos_assegnato', 'date'],
+    ['cos_inizio', 'sp_cos_inizio', 'date', { required: true }],
+    ['cos_fine', 'sp_cos_fine', 'date'],
+    ['codice_soc', 'sp_soc', 'text', { maxlength: '4', inputmode: 'numeric', pattern: '[0-9]{4}' }],
+    ['mansione', 'sp_mansione', 'text', { maxlength: '120' }],
+    ['stipendio_annuo', 'sp_stipendio', 'number', { step: '0.01', min: '0' }],
+    ['ore_settimana', 'sp_ore', 'number', { step: '0.5', min: '0', max: '60' }],
+    ['sede', 'sp_sede', 'text', { maxlength: '300' }, 'largo'],
+    ['permesso_dal', 'sp_permesso_dal', 'date'],
+    ['permesso_al', 'sp_permesso_al', 'date'],
+    ['iniziato_il', 'sp_iniziato', 'date'],
+    ['terminata_il', 'sp_terminata', 'date'],
+    ['motivo_fine', 'sp_motivo_fine', 'text', { maxlength: '300' }, 'largo'],
+    ['note', 'sp_note', 'text', { maxlength: '500' }, 'largo'],
+  ];
+  const valoreSp = (k, v) => (v == null || v === '' ? '–'
+    : k === 'tipo_visto' ? (T['visto_' + v] || v)
+    : k === 'stipendio_annuo' ? num(v)   // la sterlina è già nell'etichetta
+    : /_il$|_inizio$|_fine$|_dal$|_al$|scadenza$/.test(k) ? data(v) : String(v));
+  // righe etichetta / valore per le parti in sola lettura
+  const righeLettura = coppie => coppie.filter(([, v]) => v != null && v !== '' && v !== '–')
+    .map(([t, v]) => el('tr', {}, el('td', {}, t), el('td', {}, v)));
+  const tabellaLettura = (coppie, vuoto) => tabella(['', ''], righeLettura(coppie), vuoto);
+  const nomeVoce = v => T['voce_' + v] || v;
+
+  async function vistaSponsor(main) {
+    const [scad, elenco] = await Promise.all([rpc('sponsor_scadenze'), rpc('sponsor_elenco')]);
+    const apri = (pid, testo) => el('button', { class: 'btn link', type: 'button', onclick: () => apriSponsor(pid) }, testo);
+    const righeScad = scad.map(s => el('tr', {},
+      el('td', {}, apri(s.persona_id, s.persona)),
+      el('td', {}, T['scad_' + s.tipo] || s.tipo),
+      el('td', {}, data(s.data)),
+      el('td', {}, el('span', { class: 'stato ' + (LIVELLO_STATO[s.livello] || 'info') }, T.sp_giorni(s.giorni)))));
+    const righe = elenco.map(p => {
+      const z = p.sponsorizzazione, c = p.rtw;
+      return el('tr', {},
+        el('td', {}, apri(p.id, `${p.cognome} ${p.nome}`),
+          p.data_cessazione ? el('span', { class: 'sotto' }, T.sp_cessato(data(p.data_cessazione))) : null),
+        el('td', {}, z ? [T['visto_' + z.tipo_visto] || z.tipo_visto, el('span', { class: 'sotto' }, `CoS ${z.cos_numero}`)]
+          : el('span', { class: 'sotto' }, T.sp_non_sponsorizzato)),
+        el('td', {}, z && z.permesso_al ? data(z.permesso_al) : '–'),
+        el('td', {}, c ? [data(c.eseguito_il), el('span', { class: 'sotto' }, [T['rtw_esito_' + c.esito],
+            c.valido_al ? T.sp_fino_al(data(c.valido_al)) : '', c.con_prova ? '' : T.rtw_senza_prova].filter(Boolean).join(' · '))]
+          : el('span', { class: 'stato rifiutata' }, T.sp_controllo_mancante)),
+        el('td', {}, p.passaporto_scadenza ? data(p.passaporto_scadenza) : '–'),
+        el('td', {}, p.mancanti.length
+          ? [el('span', { class: 'stato richiesta' }, T.sp_mancano_n(p.mancanti.length)),
+             el('span', { class: 'sotto' }, p.mancanti.map(nomeVoce).join(', '))]
+          : el('span', { class: 'stato approvata' }, T.sp_completo)));
+    });
+    metti(main,
+      el('div', { class: 'sezione-testa' },
+        el('div', {}, el('h1', {}, T.sez_sponsor), el('p', { class: 'spiega' }, T.sp_spiega)),
+        el('div', { class: 'strumenti' },
+          el('button', { class: 'btn', type: 'button', onclick: () => { location.hash = 'obblighi'; } }, T.sp_guida))),
+      el('div', { class: 'card' }, el('h2', {}, T.sp_scadenze),
+        tabella([T.persona, T.sp_cosa, T.sp_quando, ''], righeScad, T.sp_nessuna_scadenza)),
+      el('div', { class: 'card' }, el('h2', {}, T.sp_lavoratori),
+        tabella([T.persona, T.sp_sponsorizzazione, T.sp_permesso_al, T.sp_ultimo_controllo, T.sp_passaporto, T.sp_documenti],
+          righe, T.nessuno)));
+  }
+
+  // la scheda di un dipendente: si ridisegna dopo ogni salvataggio; chiusa, si aggiorna l'elenco
+  function apriSponsor(pid) {
+    const corpo = el('div', {}, el('p', { class: 'carica' }, T.carico));
+    const titolo = el('h2', {}, T.sez_sponsor);
+    apriVelo(el('div', { class: 'pannello largo', role: 'dialog', 'aria-modal': 'true', 'aria-label': T.sez_sponsor },
+      el('div', { class: 'pannello-testa' }, titolo,
+        el('button', { class: 'btn piccolo', type: 'button', onclick: chiudiPannello }, T.chiudi)),
+      corpo), () => { if (attuale() && attuale().id === 'sponsor') mostraSezione(); });
+    const disegna = async () => {
+      let s, docs;
+      try { [s, docs] = await Promise.all([rpc('sponsor_scheda', { pid }), rpc('documenti_elenco', { pid })]); }
+      catch (e) { metti(corpo, el('p', { class: 'msg err' }, messaggioErrore(e))); return; }
+      titolo.textContent = `${s.persona.cognome} ${s.persona.nome}`;
+      metti(corpo,
+        s.gestisci ? null : el('p', { class: 'spiega' }, T.sp_sola_lettura),
+        boxSponsorizzazione(s, disegna),
+        boxPassaporto(s, disegna),
+        boxControlli(s, docs, disegna),
+        boxRecapiti(s, disegna),
+        boxDocumentiSponsor(s, docs, disegna));
+    };
+    disegna();
+  }
+
+  function boxSponsorizzazione(s, dopo) {
+    const box = el('div', { class: 'card' }, el('h3', {}, T.sp_sez_cos));
+    const corrente = s.sponsorizzazioni.find(z => !z.terminata_il);
+    const passate = s.sponsorizzazioni.filter(z => z.terminata_il);
+    const lettura = z => tabellaLettura(CAMPI_SP.map(([k, t]) => [T[t], valoreSp(k, z[k])]));
+    if (!s.gestisci) {
+      box.append(corrente ? lettura(corrente) : el('p', { class: 'vuoto' }, T.sp_nessuna));
+    } else if (corrente) {
+      box.append(moduloSponsorizzazione(s.persona.id, corrente, dopo));
+    } else {
+      const zona = el('div', {}, el('p', { class: 'vuoto' }, T.sp_nessuna),
+        el('button', { class: 'btn', type: 'button', onclick: () => metti(zona, moduloSponsorizzazione(s.persona.id, {}, dopo)) },
+          T.sp_nuova));
+      box.append(zona);
+    }
+    if (passate.length) {
+      box.append(el('h4', {}, T.sp_passate), ...passate.map(z => el('details', {},
+        el('summary', {}, `CoS ${z.cos_numero} · ${data(z.cos_inizio)} – ${data(z.terminata_il)}`), lettura(z))));
+    }
+    return box;
+  }
+  function moduloSponsorizzazione(pid, z, dopo) {
+    const ctl = {};
+    // fine e motivo solo per una sponsorizzazione già registrata
+    const campi = CAMPI_SP.filter(([k]) => z.id || !['terminata_il', 'motivo_fine'].includes(k)).map(([k, t, tipo, extra, cl]) => {
+      const c = tipo === 'visto'
+        ? el('select', {}, VISTI.map(v => el('option', { value: v, selected: v === (z[k] || 'skilled_worker') }, T['visto_' + v])))
+        : el('input', Object.assign({ type: tipo, value: z[k] == null ? '' : z[k] }, extra || {}));
+      ctl[k] = c;
+      return campo(T[t], c, T[t + '_aiuto'] || null, cl);
+    });
+    const msg = el('p', { class: 'msg', role: 'status' });
+    const invia = el('button', { class: 'btn primary', type: 'submit' }, T.salva_btn);
+    return el('form', { onsubmit: async e => {
+      e.preventDefault();
+      const dati = {};
+      for (const k of Object.keys(ctl)) dati[k] = ctl[k].value === '' ? null : ctl[k].value;
+      invia.disabled = true;
+      try { await rpc('sponsorizzazione_salva', { pid, dati, sid: z.id || null }); avviso(T.salvato); dopo(); }
+      catch (x) { msg.textContent = messaggioErrore(x); msg.className = 'msg err'; }
+      finally { invia.disabled = false; }
+    } }, el('div', { class: 'modulo' }, campi), el('div', { class: 'azioni-modulo' }, invia, msg));
+  }
+
+  function boxPassaporto(s, dopo) {
+    const i = s.identita || {};
+    const box = el('div', { class: 'card' }, el('h3', {}, T.sp_sez_passaporto));
+    if (!s.gestisci) {
+      box.append(tabellaLettura([[T.sp_nazionalita, i.nazionalita], [T.sp_pass_numero, i.passaporto_numero],
+        [T.sp_pass_paese, i.passaporto_paese], [T.sp_pass_scadenza, data(i.passaporto_scadenza)]], T.sp_nessun_dato));
+      return box;
+    }
+    const sigla = v => el('input', { type: 'text', value: v || '', maxlength: '2', pattern: '[A-Za-z]{2}', autocapitalize: 'characters' });
+    const naz = sigla(i.nazionalita), paese = sigla(i.passaporto_paese);
+    const numero = el('input', { type: 'text', value: i.passaporto_numero || '', maxlength: '24', autocapitalize: 'characters' });
+    const scad = el('input', { type: 'date', value: i.passaporto_scadenza || '' });
+    const msg = el('p', { class: 'msg', role: 'status' });
+    box.append(el('form', { onsubmit: async e => {
+      e.preventDefault();
+      try {
+        await rpc('identita_salva', { pid: s.persona.id, naz: naz.value || null, numero: numero.value || null,
+          paese: paese.value || null, scadenza: scad.value || null });
+        avviso(T.salvato); dopo();
+      } catch (x) { msg.textContent = messaggioErrore(x); msg.className = 'msg err'; }
+    } }, el('div', { class: 'modulo' }, campo(T.sp_nazionalita, naz, T.sp_sigla_aiuto), campo(T.sp_pass_numero, numero),
+        campo(T.sp_pass_paese, paese, T.sp_sigla_aiuto), campo(T.sp_pass_scadenza, scad)),
+      el('div', { class: 'azioni-modulo' }, el('button', { class: 'btn primary', type: 'submit' }, T.salva_btn), msg)));
+    return box;
+  }
+
+  function boxControlli(s, docs, dopo) {
+    const box = el('div', { class: 'card' }, el('h3', {}, T.sp_sez_rtw), el('p', { class: 'spiega' }, T.sp_rtw_spiega));
+    const righe = s.controlli.map(c => el('tr', {},
+      el('td', {}, data(c.eseguito_il)),
+      el('td', {}, T['rtw_tipo_' + c.tipo] || c.tipo, c.verifica_foto ? el('span', { class: 'sotto' }, T.rtw_foto + ': ' + T['rtw_foto_' + c.verifica_foto]) : null),
+      el('td', {}, T['rtw_esito_' + c.esito], c.valido_al ? el('span', { class: 'sotto' }, T.sp_fino_al(data(c.valido_al))) : null),
+      el('td', {}, c.eseguito_da || '–', c.note ? el('span', { class: 'sotto' }, c.note) : null),
+      el('td', { class: 'azioni' },
+        c.documento ? el('button', { class: 'btn piccolo', type: 'button', onclick: () => apriDocumento(c.documento) }, T.apri)
+          : el('span', { class: 'stato richiesta' }, T.rtw_senza_prova),
+        s.gestisci ? conConferma(T.togli, T.conferma_togli, async () => {
+          try { await rpc('rtw_togli', { cid: c.id }); avviso(T.salvato); dopo(); } catch (x) { errore(x); }
+        }, 'neg') : null)));
+    box.append(tabella([T.rtw_data, T.rtw_tipo, T.rtw_esito, T.rtw_chi, ''], righe, T.rtw_nessuno));
+    if (s.gestisci) box.append(moduloControllo(s.persona.id, docs, dopo));
+    return box;
+  }
+  // nuovo controllo: la prova si carica qui (categoria «diritto_lavoro») oppure si sceglie tra i documenti già caricati
+  function moduloControllo(pid, docs, dopo) {
+    const il = el('input', { type: 'date', value: oggi(), max: oggi(), required: true });
+    const tipo = el('select', {}, ['online', 'manuale', 'idvt', 'ecs'].map(v => el('option', { value: v }, T['rtw_tipo_' + v])));
+    const esito = el('select', {}, ['limitato', 'illimitato'].map(v => el('option', { value: v }, T['rtw_esito_' + v])));
+    const fino = el('input', { type: 'date' });
+    const foto = el('select', {}, el('option', { value: '' }, '–'),
+      ['di_persona', 'video', 'idvt'].map(v => el('option', { value: v }, T['rtw_foto_' + v])));
+    const chi = el('input', { type: 'text', maxlength: '120', placeholder: profilo.persona ? [profilo.persona.nome, profilo.persona.cognome].join(' ') : '' });
+    const nota = el('input', { type: 'text', maxlength: '500' });
+    const gia = docs.filter(d => d.persona_id === pid && ['diritto_lavoro', 'immigrazione'].includes(d.categoria));
+    const prova = el('select', {}, el('option', { value: '' }, T.rtw_prova_nuova),
+      gia.map(d => el('option', { value: d.id }, `${d.titolo} · ${data(d.caricato_il)}`)));
+    const file = el('input', { type: 'file', accept: 'application/pdf,image/jpeg,image/png' });
+    const campoFile = campo(T.rtw_file, file, T.rtw_file_aiuto, 'largo');
+    const msg = el('p', { class: 'msg', role: 'status' });
+    const invia = el('button', { class: 'btn primary', type: 'submit' }, T.rtw_registra);
+    const aggiorna = () => {
+      const ecs = tipo.value === 'ecs';
+      esito.disabled = ecs;
+      if (ecs) esito.value = 'limitato';
+      fino.disabled = !ecs && esito.value === 'illimitato';
+      if (fino.disabled) fino.value = '';
+      // diritto a tempo: serve la data entro cui rifarlo (con l'ECS, se manca, il database mette sei mesi)
+      fino.required = !ecs && esito.value === 'limitato';
+      foto.required = tipo.value === 'online';
+      campoFile.hidden = !!prova.value;
+    };
+    [tipo, esito, prova].forEach(x => x.addEventListener('change', aggiorna));
+    aggiorna();
+    return el('form', { onsubmit: async e => {
+      e.preventDefault();
+      const fl = file.files[0];
+      if (fl && fl.size > 10 * 1024 * 1024) { msg.textContent = T.file_troppo; msg.className = 'msg err'; return; }
+      if (fl && !['application/pdf', 'image/jpeg', 'image/png'].includes(fl.type)) { msg.textContent = T.file_tipo; msg.className = 'msg err'; return; }
+      invia.disabled = true;
+      msg.textContent = T.verifico; msg.className = 'msg';
+      let doc = prova.value || null, percorso = null;
+      try {
+        if (!doc && fl) {
+          const est = { 'application/pdf': 'pdf', 'image/jpeg': 'jpg', 'image/png': 'png' }[fl.type];
+          const caso = Array.from(crypto.getRandomValues(new Uint8Array(4)), b => b.toString(16).padStart(2, '0')).join('');
+          percorso = `${pid}/${il.value.slice(0, 7)}-diritto_lavoro-${caso}.${est}`;
+          const { error } = await sb.storage.from(C.BUCKET).upload(percorso, fl, { contentType: fl.type, upsert: false });
+          if (error) throw error;
+          doc = await rpc('registra_documento', { pid, categoria_doc: 'diritto_lavoro', titolo_doc: T.rtw_titolo_prova(data(il.value)),
+            percorso_file: percorso, mese_doc: null, visibile: true, presa_visione: false });
+        }
+        await rpc('rtw_registra', { pid, il: il.value, tipo_ctrl: tipo.value, esito_ctrl: esito.value, fino_al: fino.value || null,
+          foto: foto.value || null, chi: chi.value || null, doc, nota: nota.value || null });
+        avviso(T.salvato);
+        dopo();
+      } catch (x) {
+        // la prova appena caricata non resta senza controllo: prima il file (si vede finché c'è il documento), poi il documento
+        if (percorso) {
+          await sb.storage.from(C.BUCKET).remove([percorso]).catch(() => {});
+          if (doc && !prova.value) await rpc('togli_documento', { doc }).catch(() => {});
+        }
+        msg.textContent = messaggioErrore(x); msg.className = 'msg err';
+      } finally { invia.disabled = false; }
+    } },
+      el('h4', { style: 'margin-top:16px' }, T.rtw_nuovo),
+      el('div', { class: 'modulo', style: 'margin-top:8px' },
+        campo(T.rtw_data, il), campo(T.rtw_tipo, tipo), campo(T.rtw_esito, esito, T.rtw_aiuto_ecs), campo(T.rtw_valido_al, fino),
+        campo(T.rtw_foto, foto), campo(T.rtw_chi, chi, T.rtw_chi_aiuto), campo(T.rtw_prova, prova), campoFile,
+        campo(T.rtw_nota, nota, null, 'largo')),
+      el('div', { class: 'azioni-modulo' }, invia, msg));
+  }
+
+  // recapiti con lo storico: l'ufficio e lo sponsor per i dipendenti, la persona per sé («I miei dati»)
+  function boxRecapiti(s, dopo, mio) {
+    const box = el('div', { class: 'card' }, el('h3', {}, T.sp_sez_recapiti), el('p', { class: 'spiega' }, T.sp_recapiti_spiega));
+    const [ultimo] = s.recapiti;
+    const righe = s.recapiti.map((r, k) => el('tr', {},
+      el('td', {}, data(r.valido_dal), k === 0 ? el('span', { class: 'sotto' }, T.rec_attuale) : null),
+      el('td', {}, [r.indirizzo, [r.cap, r.citta].filter(Boolean).join(' '), r.paese].filter(Boolean).join(', ')),
+      el('td', {}, r.email_personale || '–', r.telefono ? el('span', { class: 'sotto' }, r.telefono) : null),
+      el('td', {}, r.inserito_da || '–')));
+    box.append(tabella([T.rec_dal, T.rec_indirizzo, T.rec_contatti, T.rec_da], righe, T.rec_nessuno));
+    if (!mio && !s.gestisci) return box;
+    const u = ultimo || {};
+    const ind = el('input', { type: 'text', value: u.indirizzo || '', maxlength: '200', required: true, autocomplete: 'street-address' });
+    const citta = el('input', { type: 'text', value: u.citta || '', maxlength: '100', autocomplete: 'address-level2' });
+    const cap = el('input', { type: 'text', value: u.cap || '', maxlength: '12', autocapitalize: 'characters', autocomplete: 'postal-code' });
+    const paese = el('input', { type: 'text', value: u.paese || 'GB', maxlength: '2', pattern: '[A-Za-z]{2}', autocapitalize: 'characters' });
+    const email = el('input', { type: 'email', value: u.email_personale || '', maxlength: '200', autocomplete: 'email' });
+    const tel = el('input', { type: 'tel', value: u.telefono || '', maxlength: '40', autocomplete: 'tel' });
+    const msg = el('p', { class: 'msg', role: 'status' });
+    box.append(el('form', { onsubmit: async e => {
+      e.preventDefault();
+      try {
+        await rpc('recapito_aggiungi', { indirizzo: ind.value, citta: citta.value || null, cap: cap.value || null,
+          paese: paese.value || 'GB', email_personale: email.value || null, telefono: tel.value || null,
+          persona: mio ? null : s.persona.id });
+        avviso(T.salvato); dopo();
+      } catch (x) { msg.textContent = messaggioErrore(x); msg.className = 'msg err'; }
+    } }, el('h4', { style: 'margin-top:16px' }, ultimo ? T.rec_cambia : T.rec_primo),
+      el('div', { class: 'modulo', style: 'margin-top:8px' }, campo(T.rec_indirizzo, ind, null, 'largo'), campo(T.rec_citta, citta),
+        campo(T.rec_cap, cap), campo(T.rec_paese, paese, T.sp_sigla_aiuto), campo(T.rec_email, email), campo(T.rec_telefono, tel)),
+      el('div', { class: 'azioni-modulo' }, el('button', { class: 'btn primary', type: 'submit' }, T.rec_salva), msg)));
+    return box;
+  }
+
+  // la lista dell'Appendix D e i documenti delle sue categorie, con il caricamento
+  function boxDocumentiSponsor(s, docs, dopo) {
+    const box = el('div', { class: 'card' }, el('h3', {}, T.sp_sez_documenti), el('p', { class: 'spiega' }, T.sp_lista_spiega));
+    box.append(el('ul', { class: 'elenco-ruoli' }, s.checklist.map(v => el('li', {},
+      el('span', {}, nomeVoce(v.voce), v.voce === 'numero_ni' && !v.presente ? el('span', { class: 'sotto' }, T.sp_ni_dove) : null),
+      el('span', { class: 'stato ' + (!v.serve ? 'annullata' : v.presente ? 'approvata' : 'rifiutata') },
+        !v.serve ? T.sp_c_non_serve : v.presente ? T.sp_c_si : T.sp_c_no)))));
+    const mostrati = docs.filter(d => d.persona_id === s.persona.id && (CAT_SPONSOR.includes(d.categoria) || ['contratto', 'cedolino'].includes(d.categoria)));
+    const togliere = d => gestore() || CAT_SPONSOR.includes(d.categoria);
+    box.append(...(mostrati.length ? gruppiDocumenti(mostrati).map(([c, l]) => el('div', { class: 'gruppo-doc' },
+      el('h4', {}, `${T['gruppo_doc_' + c] || T.cat_altro} (${l.length})`), elencoDocumenti(l, false, dopo, s.gestisci ? togliere : () => false)))
+      : [el('p', { class: 'vuoto' }, T.documenti_vuoto)]));
+    if (s.gestisci) {
+      box.append(moduloCarica([{ id: s.persona.id, nome: s.persona.nome, cognome: s.persona.cognome, societa: s.persona.societa,
+        dipendente: true, gestisci: true }], dopo, { categorie: CAT_SPONSOR }));
+    }
+    return box;
+  }
+
+  // ----- I miei dati (dipendenti della società sponsor): recapiti da aggiornare, il resto in sola lettura
+  async function vistaMieiDati(main) {
+    const s = await rpc('sponsor_scheda', { pid: profilo.persona.id });
+    const z = s.sponsorizzazioni.find(x => !x.terminata_il);
+    const c = s.controlli[0];
+    const i = s.identita || {};
+    metti(main,
+      el('div', { class: 'sezione-testa' }, el('div', {}, el('h1', {}, T.sez_miei_dati), el('p', { class: 'spiega' }, T.md_spiega))),
+      boxRecapiti(s, () => mostraSezione(), true),
+      el('div', { class: 'card' }, el('h3', {}, T.md_visto),
+        z ? tabellaLettura([[T.sp_tipo_visto, valoreSp('tipo_visto', z.tipo_visto)], [T.sp_cos_numero, z.cos_numero],
+          [T.sp_mansione, z.mansione], [T.sp_stipendio, valoreSp('stipendio_annuo', z.stipendio_annuo)],
+          [T.sp_ore, z.ore_settimana != null ? num(z.ore_settimana) : null], [T.sp_sede, z.sede],
+          [T.sp_permesso_dal, valoreSp('permesso_dal', z.permesso_dal)], [T.sp_permesso_al, valoreSp('permesso_al', z.permesso_al)],
+          [T.sp_pass_scadenza, valoreSp('passaporto_scadenza', i.passaporto_scadenza)]])
+          : el('p', { class: 'vuoto' }, T.md_non_sponsorizzato),
+        el('h4', { style: 'margin-top:16px' }, T.md_ultimo_controllo),
+        c ? tabellaLettura([[T.rtw_data, data(c.eseguito_il)], [T.rtw_tipo, T['rtw_tipo_' + c.tipo]],
+          [T.rtw_esito, T['rtw_esito_' + c.esito]], [T.rtw_valido_al, data(c.valido_al)]])
+          : el('p', { class: 'vuoto' }, T.rtw_nessuno),
+        el('p', { class: 'spiega' }, T.md_correzioni)));
+  }
+
+  // ----- la guida agli obblighi dello sponsor (testi in guida_sponsor.js)
+  function vistaObblighi(main) {
+    const g = (window.GUIDA_SPONSOR || {})[L] || (window.GUIDA_SPONSOR || {}).it;
+    if (!g) { metti(main, el('p', { class: 'msg err' }, T.carica_errore)); return; }
+    metti(main,
+      el('div', { class: 'sezione-testa' }, el('div', {}, el('h1', {}, g.titolo)),
+        puoSponsor() ? el('div', { class: 'strumenti' },
+          el('button', { class: 'btn', type: 'button', onclick: () => { location.hash = 'sponsor'; } }, T.sez_sponsor)) : null),
+      el('div', { class: 'card guida' }, g.intro.map(p => el('p', {}, p))),
+      g.sezioni.map(x => el('div', { class: 'card guida' },
+        el('h2', {}, x.t),
+        (x.p || []).map(p => el('p', {}, p)),
+        x.l ? el('ul', {}, x.l.map(v => el('li', {}, v))) : null,
+        x.app ? el('p', { class: 'guida-app' }, el('strong', {}, T.ob_app + ' '), x.app) : null,
+        x.f ? el('p', { class: 'sotto' }, T.ob_rif + ' ' + x.f) : null)),
+      el('div', { class: 'card guida' }, el('h2', {}, g.fonti_t), el('ul', {}, g.fonti.map(v => el('li', {}, v)))));
   }
 
   // ----- buste paga del mese da un solo PDF (migrazione 29, chiesto da Franco il 5/12/2026)
