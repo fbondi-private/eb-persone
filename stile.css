@@ -341,6 +341,13 @@ input.ore-giorno.errato{border-color:var(--neg); background:var(--neg-soft)}
 :root{--cal-ferie:#23804f; --cal-permesso:#2b62c4; --cal-malattia:#c2412d; --cal-congedo:#7a4fb8; --cal-altro:#6b7280}
 .cat-ferie{--c:var(--cal-ferie)} .cat-permesso{--c:var(--cal-permesso)} .cat-malattia{--c:var(--cal-malattia)}
 .cat-congedo{--c:var(--cal-congedo)} .cat-altro{--c:var(--cal-altro)}
+/* calendario dei colleghi (migrazione 34): un solo colore, giorni passati vuoti, la propria riga in evidenza */
+:root{--cal-assente:#0f766e}
+.cat-assente{--c:var(--cal-assente)}
+table.cal td.passato{background:var(--surface-2)}
+table.cal thead th.passato b, table.cal thead th.passato span{color:var(--faint)}
+table.cal tr.io th.nome{font-weight:700; color:var(--ink)}
+.modulo-dentro{margin-top:6px}
 .cal-mese{display:inline-flex; align-items:center; gap:6px}
 .cal-mese strong{min-width:132px; text-align:center; font-size:14.5px; text-transform:capitalize}
 .cal-mese .btn.piccolo{font-size:16px; line-height:1; padding:4px 10px}

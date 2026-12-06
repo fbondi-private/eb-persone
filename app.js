@@ -275,6 +275,7 @@
   // l'interruttore (chiesto da Franco il 3/12/2026, proposta B).
   const SEZIONI = [
     { id: 'assenze', area: 'mio', t: 'sez_assenze', se: dipendente, vista: vistaAssenze },
+    { id: 'colleghi', area: 'mio', t: 'sez_colleghi', se: dipendente, vista: vistaColleghi },
     { id: 'disponibilita', area: 'mio', t: 'sez_disponibilita', se: collaboratore, vista: vistaDisponibilita },
     { id: 'documenti', area: 'mio', t: 'sez_documenti', se: () => dipendente() || collaboratore(), vista: vistaDocumenti },
     { id: 'ore', area: 'mio', t: 'sez_ore', se: dipendente, vista: vistaOre },
@@ -485,7 +486,7 @@
           try { await rpc('annulla_richiesta', { rid: r.id }); avviso(T.richiesta_ritirata); mostraSezione(); }
           catch (e) { errore(e); }
         });
-      } else if (r.stato === 'approvata' && !r.rinuncia_chiesta_il && r.dal > oggi()) {
+      } else if (r.stato === 'approvata' && !r.rinuncia_chiesta_il && r.dal > oggi() && !r.solo_ufficio) {
         const motivo = el('input', { type: 'text', maxlength: '300', placeholder: T.motivo_rinuncia, 'aria-label': T.motivo_rinuncia });
         const invia = el('button', { class: 'btn piccolo', type: 'button' }, T.invia_rinuncia);
         invia.addEventListener('click', async () => {
@@ -516,8 +517,9 @@
     metti(main, ...parti);
   }
 
-  // modulo per chiedere un'assenza (per sé, o per «persona» se è l'ufficio)
-  function moduloRichiesta(tipi, persona, dopo) {
+  // modulo per chiedere un'assenza (per sé, o per «persona» se è l'ufficio: Gestione → Richieste → «Registra
+  // un'assenza», con anche i tipi riservati all'ufficio come l'assenza ingiustificata, migrazione 33)
+  function moduloRichiesta(tipi, persona, dopo, titolo) {
     const selTipo = el('select', {}, tipi.map(t => el('option', { value: t.id }, nomeTipo(t.id, t.nome))));
     const dal = el('input', { type: 'date', required: true });
     const al = el('input', { type: 'date', required: true });
@@ -542,7 +544,8 @@
       cOre.hidden = !(t.unita === 'ore' && unGiorno);
       if (cOre.hidden) ore.value = '';
       cProt.hidden = t.giustificativo !== 'protocollo_inps';
-      aiuto.textContent = t.giustificativo === 'certificato' ? T.certificato_aiuto
+      aiuto.textContent = t.solo_ufficio ? T.solo_ufficio_aiuto
+        : t.giustificativo === 'certificato' ? T.certificato_aiuto
         : t.giustificativo === 'fit_note' ? T.fit_note_aiuto : '';
       aiuto.hidden = !aiuto.textContent;
       anteprima();
@@ -572,7 +575,7 @@
     mezza.addEventListener('change', anteprima);
     ore.addEventListener('input', anteprima);
 
-    const form = el('form', { class: 'card', onsubmit: async e => {
+    const form = el('form', { class: titolo === false ? 'modulo-dentro' : 'card', onsubmit: async e => {
       e.preventDefault();
       if (al.value < dal.value) { msg.textContent = T.err_date; msg.className = 'msg err'; return; }
       invia.disabled = true;
@@ -582,13 +585,13 @@
         await rpc('chiedi_assenza', { tipo: selTipo.value, dal: dal.value, al: al.value,
           ore: ore.value ? Number(ore.value) : null, mezza_giornata: mezza.checked,
           nota: nota.value || null, protocollo: prot.value || null, persona });
-        avviso(t.richiede_approvazione ? T.richiesta_inviata : T.malattia_registrata);
+        avviso(!t.richiede_approvazione ? T.malattia_registrata : persona ? T.ra_da_approvare : T.richiesta_inviata);
         dopo();
       } catch (x) {
         msg.textContent = messaggioErrore(x); msg.className = 'msg err';
       } finally { invia.disabled = false; }
     } },
-      el('h2', {}, T.nuova_richiesta),
+      titolo === false ? null : el('h2', {}, titolo || T.nuova_richiesta),
       el('div', { class: 'modulo' },
         campo(T.tipo, selTipo), campo(T.dal, dal), campo(T.al, al), cMezza, cOre,
         cProt, campo(T.nota, nota, null, 'largo')),
@@ -837,7 +840,49 @@
           el('option', { value: '', selected: !filtroRichieste }, T.tutte_richieste)))),
       el('div', { class: 'card' }, tabella([T.persona, T.tipo, T.periodo, { t: T.quanto, c: 'num' },
         { t: T.saldo_dopo, c: 'num' }, T.stato, T.nota_ufficio, ''], righe,
-        filtroRichieste ? T.nessuna_da_decidere : T.nessuno)));
+        filtroRichieste ? T.nessuna_da_decidere : T.nessuno)),
+      gestore() ? riquadroRegistra() : null);
+  }
+
+  // L'ufficio personale registra un'assenza per un dipendente che gestisce: malattia comunicata a voce,
+  // ferie da inserire, assenza ingiustificata (solo l'ufficio, migrazione 33). Le persone si leggono
+  // quando si apre il riquadro; aperto e persona scelta restano dopo un aggiornamento della pagina.
+  let raAperto = false, raPid = '';
+  function riquadroRegistra() {
+    const scegli = el('select', { 'aria-label': T.persona });
+    const corpo = el('div', {});
+    const msg = el('p', { class: 'msg', role: 'status' });
+    let caricate = false;
+    async function mostraModulo() {
+      raPid = scegli.value;
+      metti(corpo);
+      if (!raPid) return;
+      try {
+        const tipi = await rpc('tipi_per_persona', { pid: raPid });
+        if (scegli.value !== raPid) return;
+        metti(corpo, moduloRichiesta(tipi, raPid, () => { raPid = ''; raAperto = false; mostraSezione(); }, false));
+      } catch (e) { msg.textContent = messaggioErrore(e); msg.className = 'msg err'; }
+    }
+    async function carica() {
+      if (caricate) return;
+      caricate = true;
+      try {
+        const persone = (await rpc('persone_elenco'))
+          .filter(p => p.gestisci && p.dipendente && !p.collaboratore && p.attivo)
+          .sort((x, y) => `${x.cognome} ${x.nome}`.localeCompare(`${y.cognome} ${y.nome}`, loc()));
+        metti(scegli, el('option', { value: '' }, T.ra_scegli),
+          persone.map(p => el('option', { value: p.id, selected: p.id === raPid }, `${p.cognome} ${p.nome} · ${nomeSocieta(p.societa)}`)));
+        if (raPid && scegli.value === raPid) mostraModulo(); else raPid = '';
+      } catch (e) { caricate = false; msg.textContent = messaggioErrore(e); msg.className = 'msg err'; }
+    }
+    scegli.addEventListener('change', mostraModulo);
+    const box = el('details', { class: 'card', open: raAperto || null,
+      ontoggle: e => { raAperto = e.currentTarget.open; if (raAperto) carica(); } },
+      el('summary', {}, T.ra_titolo),
+      el('p', { class: 'spiega' }, T.ra_spiega),
+      el('div', { class: 'modulo' }, campo(T.persona, scegli)), msg, corpo);
+    if (raAperto) carica();
+    return box;
   }
   async function decidi(q, esito, motivo) {
     try {
@@ -869,23 +914,45 @@
   }
 
   // ========================================================= calendario
-  // Ferie, permessi e altre assenze dei dipendenti mese per mese, per una società o per tutte insieme
-  // (chiesto da Franco il 6/12/2026). Una riga per persona e una colonna per giorno; sotto ogni società quante
-  // persone mancano ogni giorno e, con tutte le società, il totale. Le richieste in attesa sono a righe e si possono
-  // nascondere. I giorni non lavorativi della persona (fine settimana, part-time) e le festività della sua società
-  // sono in grigio e non contano: come nel prospetto presenze. Una sola lettura per mese (hr.calendario_assenze,
-  // migrazione 32: stesse persone e assenze di «Richieste» e «Presenze»); società e «in attesa» ridisegnano
-  // senza rileggere.
-  let calSoc = '', calMese = null, calAttesa = true, calScelta = null;
+  // Due viste sulla stessa griglia (una riga per persona, una colonna per giorno):
+  // - Gestione → Calendario (chiesto da Franco il 6/12/2026): ferie, permessi e altre assenze dei dipendenti delle
+  //   società di cui si è ufficio personale o consulente, una o tutte insieme; colore per tipo, dettaglio con tipo,
+  //   durata e stato, avviso delle richieste da decidere. hr.calendario_assenze (migrazione 32): stesse persone e
+  //   assenze di «Richieste» e «Presenze».
+  // - Per me → Colleghi (proposta di Franco, stesso giorno): chi è assente da oggi in poi, tra i dipendenti di tutte le
+  //   società, senza tipo né motivo; le richieste non ancora approvate si vedono a righe. hr.calendario_colleghi
+  //   (migrazione 34): niente passato, né date del rapporto, né ore; i giorni prima di oggi restano vuoti e non si torna
+  //   ai mesi passati.
+  // Sotto ogni società quante persone mancano ogni giorno e, con tutte le società, il totale. I giorni non lavorativi
+  // della persona (fine settimana, part-time) e le festività della sua società sono segnati e non contano, come nel
+  // prospetto presenze. Una sola lettura per mese; società e «in attesa» ridisegnano senza rileggere.
+  const calStato = {
+    gestione: { soc: '', mese: null, attesa: true, scelta: null },
+    colleghi: { soc: '', mese: null, attesa: true, scelta: null },
+  };
   const piuMesi = (iso, n) => new Date(Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1 + n, 1)).toISOString().slice(0, 10);
   const CATEGORIE_CAL = ['ferie', 'permesso', 'malattia', 'congedo', 'altro'];
-  async function vistaCalendario(main) {
-    const ammesse = societaPer('ufficio_personale', 'consulente');
-    if (!ammesse.length) { metti(main, el('p', { class: 'vuoto' }, T.nessuno)); return; }
-    if (calSoc && !ammesse.some(s => s.id === calSoc)) calSoc = '';
-    if (!calMese) calMese = meseCorrente();
-    const inizio = calMese, fine = piuGiorni(piuMesi(calMese, 1), -1);
-    const d = await rpc('calendario_assenze', { inizio, fine });
+  function vistaCalendario(main) { return calendario(main, false); }
+  function vistaColleghi(main) { return calendario(main, true); }
+  // la risposta per i colleghi nella forma di quella di Gestione: un solo «tipo» (assente), niente durata né note
+  const adattaColleghi = d => ({
+    ...d,
+    persone: d.persone.map(p => ({ ...p, ore_settimana: (p.lavora || []).map(x => (x ? 1 : 0)), assunzione: null, cessazione: null })),
+    assenze: d.assenze.map(a => ({ ...a, id: 'c' + a.n, categoria: 'assente', mezza_giornata: false, ore: null, durata: null })),
+  });
+
+  async function calendario(main, colleghi) {
+    const st = calStato[colleghi ? 'colleghi' : 'gestione'];
+    const ammesse = colleghi ? [] : societaPer('ufficio_personale', 'consulente');
+    if (!colleghi && !ammesse.length) { metti(main, el('p', { class: 'vuoto' }, T.nessuno)); return; }
+    if (!st.mese || (colleghi && st.mese < meseCorrente())) st.mese = meseCorrente();
+    const inizio = st.mese, fine = piuGiorni(piuMesi(st.mese, 1), -1);
+    const d = colleghi ? adattaColleghi(await rpc('calendario_colleghi', { inizio, fine }))
+      : await rpc('calendario_assenze', { inizio, fine });
+    // società tra cui scegliere: in Gestione quelle di cui si è ufficio o consulente, per i colleghi quelle delle persone
+    const scelte = colleghi ? societa.filter(s => d.persone.some(p => p.societa === s.id)) : ammesse;
+    if (st.soc && !scelte.some(s => s.id === st.soc)) st.soc = '';
+    const da = colleghi ? d.da : inizio;
     const oggiS = oggi();
     const giorni = [];
     for (let g = inizio; g <= fine; g = piuGiorni(g, 1)) giorni.push(g);
@@ -896,11 +963,14 @@
 
     const griglia = el('div', {});
     const dettaglio = el('div', { class: 'cal-dettaglio', 'aria-live': 'polite' });
-    const descr = a => [nomeTipo(a.tipo_id, a.tipo), periodo(a),
+    const nomeAss = a => colleghi ? (a.parziale ? T.col_parziale : T.col_assente) : nomeTipo(a.tipo_id, a.tipo);
+    const descr = a => [nomeAss(a), periodo(a),
       a.durata != null ? quantita(a.durata, a.unita) : null, T['stato_' + a.stato]].filter(Boolean).join(' · ');
 
-    // un giorno di una persona: fuori dal rapporto, festività, giorno non lavorativo, assente o al lavoro
+    // un giorno di una persona: già passato (colleghi), fuori dal rapporto, festività, giorno non lavorativo,
+    // assente o al lavoro
     function cella(p, g, mostrate) {
+      if (g < da) return { cl: 'passato' };
       if ((p.assunzione && g < p.assunzione) || (p.cessazione && g > p.cessazione)) return { cl: 'fuori', titolo: T.cal_fuori };
       const fest = (festa[p.societa] || {})[g];
       if (fest) return { cl: 'festa', titolo: fest };
@@ -911,12 +981,12 @@
     }
 
     function mostraDettaglio(p, g, lista) {
-      const daDecidere = lista.some(a => a.stato === 'richiesta' || a.rinuncia_chiesta_il);
+      const daDecidere = !colleghi && lista.some(a => a.stato === 'richiesta' || a.rinuncia_chiesta_il);
       metti(dettaglio,
         el('p', { class: 'cal-chi' }, el('strong', {}, `${p.cognome} ${p.nome}`), ` · ${nomeSocieta(p.societa)} · ${data(g)}`),
         lista.map(a => el('p', { class: 'cal-ass' },
           el('i', { class: 'cal-segno cat-' + a.categoria + (a.stato === 'richiesta' ? ' attesa' : ''), 'aria-hidden': 'true' }),
-          el('span', {}, nomeTipo(a.tipo_id, a.tipo), ' · ', periodo(a),
+          el('span', {}, nomeAss(a), ' · ', periodo(a),
             a.durata != null ? ` · ${quantita(a.durata, a.unita)}` : '', ' '),
           stato(a.stato),
           a.stato === 'approvata' && a.rinuncia_chiesta_il ? el('span', { class: 'sotto attenzione' }, T.rinuncia_chiesta(data(a.rinuncia_chiesta_il))) : null,
@@ -926,25 +996,29 @@
     }
 
     function disegna() {
-      const soc = ammesse.filter(s => !calSoc || s.id === calSoc);
-      const mostrate = d.assenze.filter(a => a.stato === 'approvata' || (calAttesa && a.stato === 'richiesta'));
+      const soc = scelte.filter(s => !st.soc || s.id === st.soc);
+      const mostrate = d.assenze.filter(a => a.stato === 'approvata' || (st.attesa && a.stato === 'richiesta'));
       const perPersona = {};
       for (const a of mostrate) (perPersona[a.persona_id] = perPersona[a.persona_id] || []).push(a);
       const gruppi = soc.map(s => ({ s, persone: d.persone.filter(p => p.societa === s.id) })).filter(x => x.persone.length);
-      const conGruppi = !calSoc && ammesse.length > 1;
+      const conGruppi = !st.soc && scelte.length > 1;
       const testa = el('tr', {}, el('th', { class: 'nome', scope: 'col' }, T.persona),
-        giorni.map(g => el('th', { scope: 'col', class: ['giorno', dow(g) === 0 ? 'lun' : '', dow(g) >= 5 ? 'fs' : '', g === oggiS ? 'oggi' : ''].join(' '),
+        giorni.map(g => el('th', { scope: 'col', class: ['giorno', dow(g) === 0 ? 'lun' : '', dow(g) >= 5 ? 'fs' : '', g === oggiS ? 'oggi' : '',
+          g < da ? 'passato' : ''].join(' '),
           title: data(g) }, el('span', {}, new Date(g + 'T00:00:00Z').toLocaleDateString(loc(), { weekday: 'narrow', timeZone: 'UTC' })),
           el('b', {}, String(+g.slice(8))))));
       const righe = [];
       const totale = giorni.map(() => ({ n: 0, attesa: 0 }));
+      const classiConta = (x, i) => ['g', dow(giorni[i]) === 0 ? 'lun' : '', giorni[i] === oggiS ? 'oggi' : '',
+        giorni[i] < da ? 'passato' : '', x.n ? 'si' : ''].join(' ');
       for (const { s, persone } of gruppi) {
         if (conGruppi) righe.push(el('tr', { class: 'gruppo' }, el('th', { colspan: String(giorni.length + 1), scope: 'colgroup' },
           el('span', {}, `${s.nome} · ${T.cal_persone(persone.length)}`))));
         const conta = giorni.map(() => ({ n: 0, attesa: 0 }));
         for (const p of persone) {
           const celle = giorni.map(g => cella(p, g, perPersona[p.id] || []));
-          righe.push(el('tr', {}, el('th', { class: 'nome', scope: 'row', title: `${p.cognome} ${p.nome}` }, `${p.cognome} ${p.nome}`),
+          righe.push(el('tr', { class: p.io ? 'io' : null },
+            el('th', { class: 'nome', scope: 'row', title: `${p.cognome} ${p.nome}` }, `${p.cognome} ${p.nome}`),
             celle.map((c, i) => {
               const g = giorni[i];
               const cl = ['g', c.cl, dow(g) === 0 ? 'lun' : '', g === oggiS ? 'oggi' : ''];
@@ -955,12 +1029,12 @@
               const uguale = j => celle[j] && celle[j].cl === 'ass' && celle[j].a.id === a.id;
               cl.push('cat-' + a.categoria, a.stato === 'richiesta' ? 'attesa' : '', uguale(i - 1) ? 'segue' : '', uguale(i + 1) ? 'continua' : '',
                 c.lista.length > 1 ? 'piu' : '',
-                calScelta && calScelta.pid === p.id && calScelta.g === g ? 'scelta' : '');
-              const testo = a.mezza_giornata ? '½' : a.ore != null ? num(a.ore) + 'h' : '';
+                st.scelta && st.scelta.pid === p.id && st.scelta.g === g ? 'scelta' : '');
+              const testo = a.mezza_giornata || a.parziale ? '½' : a.ore != null ? num(a.ore) + 'h' : '';
               const etichetta = `${p.cognome} ${p.nome}, ${data(g)}: ` + c.lista.map(descr).join('; ');
               return el('td', { class: cl.filter(Boolean).join(' ') }, el('button', { type: 'button', title: etichetta, 'aria-label': etichetta,
                 onclick: e => {
-                  calScelta = { pid: p.id, g };
+                  st.scelta = { pid: p.id, g };
                   griglia.querySelectorAll('td.scelta').forEach(x => x.classList.remove('scelta'));
                   e.currentTarget.parentNode.classList.add('scelta');
                   mostraDettaglio(p, g, c.lista);
@@ -970,17 +1044,15 @@
         conta.forEach((x, i) => { totale[i].n += x.n; totale[i].attesa += x.attesa; });
         righe.push(el('tr', { class: 'conta' }, el('th', { class: 'nome', scope: 'row', title: conGruppi ? T.cal_assenti_soc(s.nome) : null },
           conGruppi ? T.cal_assenti_soc(s.nome) : T.cal_assenti),
-          conta.map((x, i) => el('td', { class: ['g', dow(giorni[i]) === 0 ? 'lun' : '', giorni[i] === oggiS ? 'oggi' : '', x.n ? 'si' : ''].join(' '),
-            title: x.n ? T.cal_assenti_giorno(x.n, x.attesa) : null }, x.n ? String(x.n) : ''))));
+          conta.map((x, i) => el('td', { class: classiConta(x, i), title: x.n ? T.cal_assenti_giorno(x.n, x.attesa) : null }, x.n ? String(x.n) : ''))));
       }
       if (conGruppi && gruppi.length > 1) {
         righe.push(el('tr', { class: 'conta totale' }, el('th', { class: 'nome', scope: 'row' }, T.cal_assenti_tutte),
-          totale.map((x, i) => el('td', { class: ['g', dow(giorni[i]) === 0 ? 'lun' : '', giorni[i] === oggiS ? 'oggi' : '', x.n ? 'si' : ''].join(' '),
-            title: x.n ? T.cal_assenti_giorno(x.n, x.attesa) : null }, x.n ? String(x.n) : ''))));
+          totale.map((x, i) => el('td', { class: classiConta(x, i), title: x.n ? T.cal_assenti_giorno(x.n, x.attesa) : null }, x.n ? String(x.n) : ''))));
       }
-      // richieste da decidere in questo mese, nelle società mostrate
+      // richieste da decidere in questo mese, nelle società mostrate (solo in Gestione)
       const visibili = new Set(gruppi.flatMap(x => x.persone.map(p => p.id)));
-      const inAttesa = d.assenze.filter(a => visibili.has(a.persona_id) && (a.stato === 'richiesta' || a.rinuncia_chiesta_il)).length;
+      const inAttesa = colleghi ? 0 : d.assenze.filter(a => visibili.has(a.persona_id) && (a.stato === 'richiesta' || a.rinuncia_chiesta_il)).length;
       // ridisegnando (società, «in attesa») la griglia resta dov'era; la prima volta, su uno schermo stretto, si parte da oggi
       const prima = griglia.querySelector('.cal-box');
       const scorri = prima ? prima.scrollLeft : null;
@@ -992,47 +1064,53 @@
           ? el('div', { class: 'cal-box' }, el('table', { class: 'cal' }, el('thead', {}, testa), el('tbody', {}, righe)))
           : el('p', { class: 'vuoto' }, T.cal_nessuno),
         el('div', { class: 'cal-legenda' },
-          CATEGORIE_CAL.map(c => el('span', {}, el('i', { class: 'cal-segno cat-' + c, 'aria-hidden': 'true' }), T['cal_cat_' + c])),
-          el('span', {}, el('i', { class: 'cal-segno cat-ferie attesa', 'aria-hidden': 'true' }), T.cal_leg_attesa),
+          colleghi
+            ? el('span', {}, el('i', { class: 'cal-segno cat-assente', 'aria-hidden': 'true' }), T.col_assente)
+            : CATEGORIE_CAL.map(c => el('span', {}, el('i', { class: 'cal-segno cat-' + c, 'aria-hidden': 'true' }), T['cal_cat_' + c])),
+          el('span', {}, el('i', { class: 'cal-segno attesa cat-' + (colleghi ? 'assente' : 'ferie'), 'aria-hidden': 'true' }),
+            colleghi ? T.col_leg_attesa : T.cal_leg_attesa),
           el('span', {}, el('i', { class: 'cal-segno festa', 'aria-hidden': 'true' }), T.cal_leg_festa),
           el('span', {}, el('i', { class: 'cal-segno riposo', 'aria-hidden': 'true' }), T.cal_riposo),
-          el('span', {}, el('span', {}, '½'), T.cal_leg_mezza),
-          el('span', {}, el('span', {}, '2h'), T.cal_leg_ore)));
+          el('span', {}, el('span', {}, '½'), colleghi ? T.col_leg_parziale : T.cal_leg_mezza),
+          colleghi ? null : el('span', {}, el('span', {}, '2h'), T.cal_leg_ore)));
       const box = griglia.querySelector('.cal-box');
       const colOggi = box && box.querySelector('thead th.oggi');
       if (box && scorri != null) box.scrollLeft = scorri;
       else if (colOggi && box.scrollWidth > box.clientWidth) {
         box.scrollLeft = Math.max(0, colOggi.offsetLeft - box.querySelector('thead th.nome').offsetWidth - 2 * colOggi.offsetWidth);
       }
-      if (!calScelta) metti(dettaglio, el('p', { class: 'sotto' }, T.cal_tocca));
+      if (!st.scelta) metti(dettaglio, el('p', { class: 'sotto' }, T.cal_tocca));
     }
 
-    const vai = n => { calMese = n; calScelta = null; mostraSezione(); };
-    const attesa = el('input', { type: 'checkbox', class: 'filtro', checked: calAttesa,
-      onchange: e => { calAttesa = e.target.checked; calScelta = null; disegna(); } });
+    const vai = n => { st.mese = n; st.scelta = null; mostraSezione(); };
+    const attesa = el('input', { type: 'checkbox', class: 'filtro', checked: st.attesa,
+      onchange: e => { st.attesa = e.target.checked; st.scelta = null; disegna(); } });
+    const primoMese = colleghi && st.mese <= meseCorrente();
     metti(main,
       el('div', { class: 'sezione-testa' },
-        el('div', {}, el('h1', {}, T.sez_calendario), el('p', { class: 'spiega' }, T.calendario_spiega)),
+        el('div', {}, el('h1', {}, colleghi ? T.sez_colleghi : T.sez_calendario),
+          el('p', { class: 'spiega' }, colleghi ? T.colleghi_spiega : T.calendario_spiega)),
         el('div', { class: 'strumenti' },
-          ammesse.length > 1 ? el('select', { class: 'filtro', 'aria-label': T.societa,
-            onchange: e => { calSoc = e.target.value; calScelta = null; disegna(); } },
-            el('option', { value: '', selected: !calSoc }, T.cal_tutte),
-            ammesse.map(s => el('option', { value: s.id, selected: s.id === calSoc }, s.nome))) : null,
+          scelte.length > 1 ? el('select', { class: 'filtro', 'aria-label': T.societa,
+            onchange: e => { st.soc = e.target.value; st.scelta = null; disegna(); } },
+            el('option', { value: '', selected: !st.soc }, T.cal_tutte),
+            scelte.map(s => el('option', { value: s.id, selected: s.id === st.soc }, s.nome))) : null,
           el('div', { class: 'cal-mese', role: 'group', 'aria-label': T.mese },
-            el('button', { class: 'btn piccolo', type: 'button', 'aria-label': T.cal_prec, title: T.cal_prec, onclick: () => vai(piuMesi(calMese, -1)) }, '‹'),
+            el('button', { class: 'btn piccolo', type: 'button', 'aria-label': T.cal_prec, title: T.cal_prec, disabled: primoMese,
+              onclick: () => vai(piuMesi(st.mese, -1)) }, '‹'),
             el('strong', {}, nomeMese),
-            el('button', { class: 'btn piccolo', type: 'button', 'aria-label': T.cal_succ, title: T.cal_succ, onclick: () => vai(piuMesi(calMese, 1)) }, '›')),
-          calMese !== meseCorrente() ? el('button', { class: 'btn piccolo', type: 'button', onclick: () => vai(meseCorrente()) }, T.cal_oggi) : null)),
+            el('button', { class: 'btn piccolo', type: 'button', 'aria-label': T.cal_succ, title: T.cal_succ, onclick: () => vai(piuMesi(st.mese, 1)) }, '›')),
+          st.mese !== meseCorrente() ? el('button', { class: 'btn piccolo', type: 'button', onclick: () => vai(meseCorrente()) }, T.cal_oggi) : null)),
       el('div', { class: 'card' },
-        el('label', { class: 'campo spunta cal-spunta' }, attesa, T.cal_mostra_attesa),
+        el('label', { class: 'campo spunta cal-spunta' }, attesa, colleghi ? T.col_mostra_attesa : T.cal_mostra_attesa),
         griglia, dettaglio));
     // dopo un aggiornamento automatico il dettaglio scelto resta aperto, se l'assenza c'è ancora
-    const scelta = calScelta && d.persone.find(x => x.id === calScelta.pid);
-    const lista = scelta ? d.assenze.filter(a => a.persona_id === scelta.id && a.dal <= calScelta.g && a.al >= calScelta.g &&
-      (a.stato === 'approvata' || (calAttesa && a.stato === 'richiesta'))) : [];
-    if (!lista.length) calScelta = null;
+    const scelta = st.scelta && d.persone.find(x => x.id === st.scelta.pid);
+    const lista = scelta ? d.assenze.filter(a => a.persona_id === scelta.id && a.dal <= st.scelta.g && a.al >= st.scelta.g &&
+      (a.stato === 'approvata' || (st.attesa && a.stato === 'richiesta'))) : [];
+    if (!lista.length) st.scelta = null;
     disegna();
-    if (lista.length) mostraDettaglio(scelta, calScelta.g, lista);
+    if (lista.length) mostraDettaglio(scelta, st.scelta.g, lista);
   }
 
   // ============================================== collaboratori esterni

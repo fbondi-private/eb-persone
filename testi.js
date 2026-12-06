@@ -44,7 +44,7 @@ window.TESTI = {
     sez_richieste: 'Richieste', sez_persone: 'Persone', sez_archivio: 'Archivio documenti',
     area: 'Area', area_mio: 'Per me', area_gestione: 'Gestione', sezioni: 'Sezioni',
     da_decidere_n: n => n === 1 ? '1 cosa da decidere' : `${n} cose da decidere`,
-    sez_presenze: 'Presenze', sez_riepilogo: 'Riepilogo', sez_calendario: 'Calendario',
+    sez_presenze: 'Presenze', sez_riepilogo: 'Riepilogo', sez_calendario: 'Calendario', sez_colleghi: 'Calendario colleghi',
     altra_lingua: 'EN',
 
     // comuni
@@ -162,6 +162,8 @@ window.TESTI = {
       CH_GENITORE: 'Congedo dell\'altro genitore', CH_ALTRO: 'Altra assenza',
       UK_ANNUAL: 'Ferie (annual leave)', UK_SICK: 'Malattia', UK_PARENTAL: 'Congedo parentale', UK_OTHER: 'Altra assenza',
       US_PTO: 'Ferie retribuite (PTO)', US_SICK: 'Malattia', US_PARENTAL: 'Congedo parentale', US_OTHER: 'Altra assenza',
+      IT_INGIUSTIFICATA: 'Assenza ingiustificata', CH_INGIUSTIFICATA: 'Assenza ingiustificata',
+      UK_UNAUTHORISED: 'Assenza ingiustificata', US_UNEXCUSED: 'Assenza ingiustificata',
     },
     aperto_il: d => `aperto il ${d}`, mai_aperto: 'non ancora aperto',
     carica_documento: 'Carica un documento', file: 'File (PDF, JPG o PNG, al massimo 10 MB)',
@@ -280,6 +282,17 @@ window.TESTI = {
     cal_cat_altro: 'Altre assenze', cal_leg_attesa: 'In attesa', cal_leg_festa: 'Festività',
     cal_leg_mezza: 'mezza giornata', cal_leg_ore: 'ore di permesso',
     err_periodo_non_valido: 'Periodo non valido.',
+    // calendario dei colleghi (migrazione 34)
+    colleghi_spiega: 'Chi sarà assente, da oggi in poi, tra i dipendenti di tutte le società: le assenze approvate e, a righe, le richieste non ancora approvate. Il motivo dell\'assenza e i giorni passati non si vedono.',
+    col_assente: 'Assente', col_parziale: 'Assente per parte della giornata',
+    col_leg_attesa: 'richiesta non ancora approvata', col_leg_parziale: 'per parte della giornata',
+    col_mostra_attesa: 'Mostra le richieste non ancora approvate',
+    // assenze registrate dall'ufficio personale (migrazione 33)
+    ra_titolo: 'Registra un\'assenza per una persona',
+    ra_spiega: 'Per le assenze che la persona non inserisce da sé: una malattia comunicata a voce, ferie da registrare, un\'assenza ingiustificata (questa solo dall\'ufficio personale). Ferie e permessi restano da approvare qui sopra.',
+    ra_scegli: 'Scegli la persona', ra_da_approvare: 'Registrata: la trovi qui sopra tra le richieste da decidere.',
+    solo_ufficio_aiuto: 'La registra solo l\'ufficio personale: entra già approvata e non scala ferie né permessi. La persona la vede tra le sue assenze.',
+    err_tipo_solo_ufficio: 'Questo tipo di assenza lo registra solo l\'ufficio personale.',
     dettaglio: 'Dettaglio assenze',
 
     // riepilogo
@@ -528,7 +541,7 @@ window.TESTI = {
     sez_richieste: 'Requests', sez_persone: 'People', sez_archivio: 'Document archive',
     area: 'Area', area_mio: 'My area', area_gestione: 'Management', sezioni: 'Sections',
     da_decidere_n: n => n === 1 ? '1 item to decide' : `${n} items to decide`,
-    sez_presenze: 'Attendance', sez_riepilogo: 'Summary', sez_calendario: 'Calendar',
+    sez_presenze: 'Attendance', sez_riepilogo: 'Summary', sez_calendario: 'Calendar', sez_colleghi: 'Team calendar',
     altra_lingua: 'IT',
 
     carica_errore: 'The data cannot be loaded. Try again shortly.',
@@ -639,6 +652,8 @@ window.TESTI = {
       CH_GENITORE: 'Other parent\'s leave', CH_ALTRO: 'Other absence',
       UK_ANNUAL: 'Annual leave', UK_SICK: 'Sickness', UK_PARENTAL: 'Parental leave', UK_OTHER: 'Other absence',
       US_PTO: 'Paid time off', US_SICK: 'Sick leave', US_PARENTAL: 'Parental leave', US_OTHER: 'Other absence',
+      IT_INGIUSTIFICATA: 'Unauthorised absence', CH_INGIUSTIFICATA: 'Unauthorised absence',
+      UK_UNAUTHORISED: 'Unauthorised absence', US_UNEXCUSED: 'Unexcused absence',
     },
     aperto_il: d => `opened on ${d}`, mai_aperto: 'not opened yet',
     carica_documento: 'Upload a document', file: 'File (PDF, JPG or PNG, up to 10 MB)',
@@ -753,6 +768,15 @@ window.TESTI = {
     cal_cat_altro: 'Other absences', cal_leg_attesa: 'Pending', cal_leg_festa: 'Public holiday',
     cal_leg_mezza: 'half day', cal_leg_ore: 'hours of time off',
     err_periodo_non_valido: 'Invalid period.',
+    colleghi_spiega: 'Who will be absent, from today onwards, among the employees of all the companies: approved absences and, striped, requests not yet approved. The reason for the absence and past days are not shown.',
+    col_assente: 'Absent', col_parziale: 'Absent for part of the day',
+    col_leg_attesa: 'request not yet approved', col_leg_parziale: 'for part of the day',
+    col_mostra_attesa: 'Show requests not yet approved',
+    ra_titolo: 'Record an absence for someone',
+    ra_spiega: 'For absences the person does not enter themselves: sickness reported by phone, holiday to record, an unauthorised absence (this one only by the HR office). Holiday and leave still need approving above.',
+    ra_scegli: 'Choose the person', ra_da_approvare: 'Recorded: you will find it above among the requests to decide.',
+    solo_ufficio_aiuto: 'Only the HR office records this: it is approved straight away and does not use holiday or leave. The person sees it among their absences.',
+    err_tipo_solo_ufficio: 'Only the HR office can record this type of absence.',
     dettaglio: 'Absence details',
 
     riepilogo_spiega: 'Hours and leave per person. Absences other than leave are added up, without the reason.',
