@@ -465,7 +465,8 @@
 
   // ======================================================= le mie assenze
   async function vistaAssenze(main) {
-    const d = await rpc('le_mie_assenze');
+    const [d, certificati] = await Promise.all([rpc('le_mie_assenze'),
+      rpc('certificati_elenco').catch(() => null)]);
     const soc = societa.find(s => s.id === (profilo.persona || {}).societa) || {};
     const parti = [];
 
@@ -479,6 +480,7 @@
       parti.push(el('p', { class: 'spiega' }, T.nessun_saldo));
     }
     parti.push(moduloRichiesta(d.tipi, null, () => mostraSezione()));
+    if (certificati) parti.push(cardCertificatiMiei(certificati));
 
     // In attesa: «Ritira». Approvata e non ancora iniziata: «Chiedi di rinunciare»
     // (decide l'ufficio personale, migrazione 21); intanto resta approvata.
@@ -605,20 +607,284 @@
     return form;
   }
 
+  // ============================================== certificati di malattia
+  // Migrazione 38 e funzione «leggi_certificato» (chiesto da Franco il 6/12/2026). Il dipendente carica il
+  // certificato (PDF o foto): si legge da solo (date, protocollo, tipo; mai la diagnosi) e chi l'ha caricato
+  // controlla e conferma. Alla conferma il database collega le malattie già registrate nel periodo e registra
+  // quelle dei giorni lavorativi scoperti; le altre assenze (ferie…) restano come sono e si segnalano. Se il
+  // dipendente non può, lo caricano per lui l'ufficio personale o il consulente del lavoro della sua società
+  // (con l'avviso voluto da Franco); la direzione non li vede. In Italia e in Svizzera il datore di lavoro non
+  // deve ricevere la diagnosi: se il file la mostra, la funzione lo cancella subito.
+  const CERTIFICATI = 'certificati';
+  const TIPI_CERT = ['inizio', 'continuazione', 'ricaduta'];
+  const testiRitaglioCert = () => ({ rit_titolo: T.cert_rit_titolo, rit_spiega: T.cert_rit_spiega,
+    rit_ritagliata: T.cert_rit_ritagliata, rit_trascina: T.cert_rit_trascina, rit_carica: () => T.cert_carica, rit_altra: null });
+
+  // prima il file (le regole del bucket dicono chi può), poi la riga: il database si ferma se il file c'è ancora
+  async function eliminaCertificato(c) {
+    const { error } = await sb.storage.from(CERTIFICATI).remove([c.percorso]);
+    if (error) throw error;
+    return rpc('certificato_elimina', { cid: c.id });
+  }
+  function pannelloCertificato(titolo, chiusura) {
+    const corpo = el('div', {});
+    apriVelo(el('div', { class: 'pannello', role: 'dialog', 'aria-modal': 'true', 'aria-label': titolo },
+      el('div', { class: 'pannello-testa' }, el('h2', {}, titolo),
+        el('button', { class: 'btn piccolo', type: 'button', onclick: chiudiPannello }, T.chiudi)),
+      corpo), chiusura);
+    return corpo;
+  }
+  // pid: la persona del certificato (sé stessi, o un dipendente per l'ufficio personale e il consulente);
+  // nome: il suo nome, se non è sé stessi. Un certificato alla volta.
+  async function caricaCertificato(files, pid, nome, dopo) {
+    if (!files || !files.length) return;
+    if (files.length > 1) avviso(T.cert_uno_alla_volta);
+    const pronti = await controllaFoto(files.slice(0, 1), testiRitaglioCert());
+    if (!pronti || !pronti.length) return;
+    const corpo = pannelloCertificato(nome ? T.cert_di(nome) : T.cert_titolo, dopo);
+    const passo = t => metti(corpo, el('p', { class: 'carica' }, t));
+    let c;
+    lavori++;
+    try {
+      const f = pronti[0];
+      passo(T.preparo);
+      if (f.size > 30 * 1024 * 1024) throw new Error('file_troppo_grande');
+      const p = await preparaFile(f);
+      if (p.blob.size > 10 * 1024 * 1024) throw new Error('file_troppo_grande');
+      passo(T.carico_file);
+      const percorso = `${pid}/${oggi().replace(/-/g, '')}-${casuale()}.${p.est}`;
+      const { error } = await sb.storage.from(CERTIFICATI).upload(percorso, p.blob, { contentType: p.tipo, upsert: false });
+      if (error) throw error;
+      try { c = await rpc('certificato_carica', { percorso, persona: pid }); }
+      catch (e) { await sb.storage.from(CERTIFICATI).remove([percorso]).catch(() => {}); throw e; }
+    } catch (e) {
+      metti(corpo, el('p', { class: 'msg err' }, messaggioErrore(e)),
+        el('div', { class: 'azioni-modulo' }, el('button', { class: 'btn', type: 'button', onclick: chiudiPannello }, T.chiudi)));
+      return;
+    } finally { lavori--; }
+    await compilaCertificato(c, corpo, true);
+  }
+  // legge il certificato (se serve) e mostra il modulo da controllare
+  async function compilaCertificato(c, corpo, leggi) {
+    let letto = c.letto || null, problema = null;
+    if (leggi || !letto) {
+      metti(corpo, el('p', { class: 'carica' }, T.cert_leggo));
+      lavori++;
+      try { letto = (await funzione('leggi_certificato', { id: c.id })).letto; }
+      catch (e) { problema = e.message; letto = null; }
+      finally { lavori--; }
+    }
+    if (problema === 'contiene_diagnosi') {
+      // la funzione ha già tolto file e certificato; se non ci fosse riuscita, ci si prova da qui
+      await eliminaCertificato(c).catch(() => {});
+      if (!corpo.isConnected) return;
+      metti(corpo, el('div', { class: 'avviso-legale', role: 'alert' }, el('strong', {}, T.cert_diagnosi_titolo),
+          el('p', {}, paeseSocieta(c.societa) === 'IT' ? T.cert_diagnosi_it : T.cert_diagnosi_altro)),
+        el('div', { class: 'azioni-modulo' }, el('button', { class: 'btn primary', type: 'button', onclick: chiudiPannello }, T.chiudi)));
+      return;
+    }
+    if (corpo.isConnected) metti(corpo, moduloCertificato(c, letto, problema));
+  }
+  function moduloCertificato(c, letto, problema) {
+    const l = letto || {};
+    const paese = paeseSocieta(c.societa), it = paese === 'IT';
+    const dal = el('input', { type: 'date', required: true, value: l.dal || '' });
+    const al = el('input', { type: 'date', required: true, value: l.al || '' });
+    const prot = el('input', { type: 'text', maxlength: '40', value: l.protocollo || '' });
+    const tipoC = el('select', {}, el('option', { value: '' }, T.cert_tipo_nd),
+      TIPI_CERT.map(v => el('option', { value: v, selected: l.tipo_certificato === v }, T['cert_tipo_' + v])));
+    const parz = el('input', { type: 'checkbox', checked: !!l.parziale });
+    const perc = el('input', { type: 'number', min: '1', max: '99', step: '1', inputmode: 'numeric',
+      value: l.percentuale != null && l.percentuale < 100 ? String(l.percentuale) : '' });
+    const nota = el('input', { type: 'text', maxlength: '300' });
+    const cPerc = campo(T.cert_percentuale, perc);
+    const aiutoParz = el('p', { class: 'spiega' }, T.cert_parziale_aiuto);
+    const aggiorna = () => { cPerc.hidden = aiutoParz.hidden = !parz.checked; };
+    parz.addEventListener('change', aggiorna);
+    dal.addEventListener('change', () => { if (dal.value && (!al.value || al.value < dal.value)) al.value = dal.value; });
+
+    const avvisi = [];
+    if (problema) {
+      avvisi.push(problema === 'lettura_non_configurata' ? T.cert_lettura_spenta
+        : problema === 'limite_letture' ? T.err_limite_letture : T.cert_non_letto);
+    } else if (letto) {
+      if (!l.leggibile) avvisi.push(T.cert_poco_leggibile);
+      else if (l.tipo_documento === 'altro') avvisi.push(T.cert_non_sembra);
+      if (l.nome_corrisponde === false) avvisi.push(T.cert_nome_diverso(c.persona));
+      if (l.dubbi) avvisi.push(`${T.cert_da_controllare}: ${l.dubbi}`);
+    }
+    const msg = el('p', { class: 'msg', role: 'status' });
+    const conferma = el('button', { class: 'btn primary', type: 'submit' }, T.cert_conferma);
+    const box = el('div', {});
+    const form = el('form', { class: 'modulo-dentro', onsubmit: async e => {
+      e.preventDefault();
+      if (!dal.value || !al.value || al.value < dal.value) { msg.textContent = T.err_date; msg.className = 'msg err'; return; }
+      conferma.disabled = true;
+      msg.textContent = T.verifico; msg.className = 'msg';
+      try {
+        const r = await rpc('certificato_conferma', { cid: c.id, dal: dal.value, al: al.value,
+          protocollo: it ? prot.value.trim() || null : null, tipo_certificato: it ? tipoC.value || null : null,
+          parziale: !it && parz.checked, percentuale: !it && parz.checked && perc.value ? Number(perc.value) : null,
+          nota: nota.value.trim() || null });
+        metti(box, el('p', { class: 'msg ok' }, T.cert_confermato), esitoCertificato(r),
+          el('div', { class: 'azioni-modulo' }, el('button', { class: 'btn primary', type: 'button', onclick: chiudiPannello }, T.chiudi)));
+      } catch (x) {
+        msg.textContent = messaggioErrore(x); msg.className = 'msg err';
+        conferma.disabled = false;
+      }
+    } },
+      c.da_altri && c.caricato_da ? el('p', { class: 'spiega', style: 'margin:0 0 8px' }, T.cert_caricato_da(c.caricato_da, data(c.caricato_il))) : null,
+      avvisi.length ? avvisi.map(a => el('p', { class: 'attenzione', style: 'margin:0 0 8px;font-size:13.5px' }, a))
+        : letto ? el('p', { class: 'spiega', style: 'margin:0 0 8px' }, T.cert_letto_ok) : null,
+      el('div', { class: 'modulo' },
+        campo(T.cert_dal, dal), campo(T.cert_al, al),
+        it ? campo(T.cert_protocollo, prot) : null,
+        it ? campo(T.cert_tipo, tipoC) : null,
+        it ? null : el('label', { class: 'campo spunta' }, parz, T.cert_parziale),
+        it ? null : cPerc,
+        campo(T.nota, nota, null, 'largo')),
+      it ? null : aiutoParz,
+      T['cert_aiuto_' + paese] ? el('p', { class: 'spiega' }, T['cert_aiuto_' + paese]) : null,
+      el('div', { class: 'azioni-modulo' }, conferma,
+        el('button', { class: 'btn', type: 'button', onclick: () => apriFile(CERTIFICATI, c.percorso, T.cert_titolo) }, T.cert_apri_file),
+        el('button', { class: 'btn', type: 'button', onclick: chiudiPannello }, T.cert_piu_tardi),
+        conConferma(T.cert_elimina, T.cert_conferma_elimina, async () => {
+          try { await eliminaCertificato(c); avviso(T.cert_eliminato); chiudiPannello(); }
+          catch (x) { msg.textContent = messaggioErrore(x); msg.className = 'msg err'; }
+        }, 'neg')),
+      msg);
+    aggiorna();
+    metti(box, form);
+    return box;
+  }
+  // cosa è successo alla conferma (l'«esito» salvato dal database)
+  function esitoCertificato(c) {
+    const e = c.esito || {}, create = e.create || [], collegate = e.collegate || [], altre = e.altre_assenze || [];
+    const out = [];
+    if (e.senza_tipo) out.push(el('p', { class: 'attenzione' }, T.cert_senza_tipo));
+    else if (e.parziale) out.push(el('p', {}, T.cert_esito_parziale));
+    else {
+      if (create.length) out.push(el('p', {}, T.cert_esito_create(create.length)),
+        el('ul', {}, create.map(q => el('li', {}, `${T.dal_al(data(q.dal), data(q.al))} · ${quantita(q.durata, 'giorni')}`))));
+      if (collegate.length) out.push(el('p', {}, T.cert_esito_collegate(collegate.length)));
+      if (!create.length && !collegate.length) out.push(el('p', {}, T.cert_esito_niente));
+      if (altre.length) out.push(el('p', { class: 'attenzione' }, T.cert_esito_altre),
+        el('ul', {}, altre.map(a => el('li', {}, `${nomeTipo(null, a.tipo)} · ${T.dal_al(data(a.dal), data(a.al))}`))));
+    }
+    return out;
+  }
+  function completaCertificato(c, tutti) {
+    compilaCertificato(c, pannelloCertificato(tutti ? T.cert_di(c.persona) : T.cert_titolo, () => mostraSezione()), false);
+  }
+  // una riga dell'elenco; tutti: l'elenco dell'ufficio personale e del consulente
+  function rigaCertificato(c, tutti) {
+    const it = paeseSocieta(c.societa) === 'IT', e = c.esito || {}, l = c.letto || {};
+    const da = c.stato === 'da_confermare';
+    const dettagli = [
+      it && c.protocollo ? `${T.cert_protocollo_breve} ${c.protocollo}` : null,
+      c.tipo_certificato ? T['cert_tipo_' + c.tipo_certificato] : null,
+      c.parziale ? (c.percentuale ? T.cert_parziale_n(c.percentuale) : T.cert_parziale_breve) : null].filter(Boolean).join(' · ');
+    const segnali = [
+      c.da_altri && c.caricato_da ? T.cert_caricato_da(c.caricato_da, data(c.caricato_il)) : null,
+      (e.altre_assenze || []).length ? [T.cert_flag_altre, 'attenzione'] : null,
+      e.senza_tipo ? [T.cert_flag_senza_tipo, 'attenzione'] : null,
+      l.nome_corrisponde === false ? [T.cert_flag_nome, 'attenzione'] : null,
+      c.nota].filter(Boolean).map(s => (Array.isArray(s) ? el('span', { class: 'sotto ' + s[1] }, s[0]) : el('span', { class: 'sotto' }, s)));
+    return el('tr', {},
+      tutti ? el('td', {}, c.persona, el('span', { class: 'sotto' }, nomeSocieta(c.societa))) : null,
+      // da confermare: le date lette, se ci sono
+      el('td', {}, c.dal || l.dal ? T.dal_al(data(c.dal || l.dal), data(c.al || l.al || l.dal)) : '–',
+        el('span', { class: 'sotto' }, T.cert_caricato_il(data(c.caricato_il)))),
+      el('td', {}, dettagli, segnali),
+      el('td', {}, el('span', { class: 'stato ' + (da ? 'richiesta' : 'approvata') }, T['cert_stato_' + c.stato])),
+      el('td', { class: 'azioni' },
+        el('button', { class: 'btn piccolo', type: 'button', onclick: () => apriFile(CERTIFICATI, c.percorso, T.cert_titolo) }, T.apri),
+        da ? el('button', { class: 'btn piccolo primary', type: 'button', onclick: () => completaCertificato(c, tutti) }, T.cert_completa) : null,
+        // confermato: lo elimina solo l'ufficio personale (le assenze registrate restano)
+        da || (tutti && gestore()) ? conConferma(T.cert_elimina, T.cert_conferma_elimina, async () => {
+          try { await eliminaCertificato(c); avviso(T.cert_eliminato); mostraSezione(); } catch (x) { errore(x); }
+        }, 'neg') : null));
+  }
+  // i pulsanti per caricare (file o foto); i file si possono anche trascinare su «zona»
+  function pulsantiCertificato(carica, zona) {
+    const scegli = el('input', { type: 'file', accept: 'application/pdf,image/*', hidden: true,
+      onchange: e => { const f = Array.from(e.target.files); e.target.value = ''; carica(f); } });
+    if (zona) {
+      zona.addEventListener('dragover', e => { e.preventDefault(); });
+      zona.addEventListener('drop', e => { e.preventDefault(); carica(Array.from(e.dataTransfer.files || [])); });
+    }
+    return el('div', { class: 'azioni-modulo' },
+      el('button', { class: 'btn primary', type: 'button', onclick: () => scegli.click() }, T.cert_scegli),
+      el('button', { class: 'btn', type: 'button', onclick: () => apriFotocamera(carica) }, T.scatta), scegli);
+  }
+  // Le mie assenze: l'avviso, cosa caricare nel proprio paese, i pulsanti, i propri certificati
+  function cardCertificatiMiei(elenco) {
+    const pid = profilo.persona.id, paese = paeseSocieta(profilo.persona.societa);
+    const card = el('div', { class: 'card' });
+    metti(card, el('h2', {}, T.cert_titolo_card),
+      el('p', { class: 'nota-autonomo' }, T.cert_avviso_dipendente),
+      T['cert_paese_' + paese] ? el('p', { class: 'spiega' }, T['cert_paese_' + paese]) : null,
+      pulsantiCertificato(f => caricaCertificato(f, pid, null, () => mostraSezione()), card),
+      elenco.length ? tabella([T.periodo, T.cert_dettagli, T.stato, ''], elenco.map(c => rigaCertificato(c, false))) : null);
+    return card;
+  }
+  // Gestione → Richieste: i certificati delle persone che si gestiscono (ufficio personale) o seguono
+  // (consulente), e il caricamento per un dipendente che non può farlo da sé
+  let certPerAperto = false, certPerPid = '';
+  async function cardCertificatiUfficio() {
+    let elenco;
+    try { elenco = await rpc('certificati_elenco', { tutti: true }); } catch (e) { return null; }
+    elenco.sort((a, b) => (b.stato === 'da_confermare') - (a.stato === 'da_confermare'));
+    const daConf = elenco.filter(c => c.stato === 'da_confermare').length;
+    const scegli = el('select', { 'aria-label': T.persona });
+    const msg = el('p', { class: 'msg', role: 'status' });
+    let persone = [], caricate = false;
+    const box = el('details', { class: 'card', open: certPerAperto || null,
+      ontoggle: e => { certPerAperto = e.currentTarget.open; if (certPerAperto) caricaPersone(); } });
+    const zona = el('div', { hidden: true }, pulsantiCertificato(f => {
+      const p = persone.find(x => x.id === scegli.value);
+      if (p) caricaCertificato(f, p.id, `${p.nome} ${p.cognome}`, () => mostraSezione());
+    }, box));
+    scegli.addEventListener('change', () => { certPerPid = scegli.value; zona.hidden = !scegli.value; });
+    async function caricaPersone() {
+      if (caricate) return;
+      caricate = true;
+      try {
+        const me = profilo.persona ? profilo.persona.id : null;
+        persone = (await rpc('persone_elenco'))
+          .filter(p => (p.gestisci || consulente()) && p.dipendente && !p.collaboratore && p.attivo && p.id !== me)
+          .sort((x, y) => `${x.cognome} ${x.nome}`.localeCompare(`${y.cognome} ${y.nome}`, loc()));
+        metti(scegli, el('option', { value: '' }, T.ra_scegli),
+          persone.map(p => el('option', { value: p.id, selected: p.id === certPerPid }, `${p.cognome} ${p.nome} · ${nomeSocieta(p.societa)}`)));
+        if (certPerPid && scegli.value === certPerPid) zona.hidden = false; else certPerPid = '';
+      } catch (e) { caricate = false; msg.textContent = messaggioErrore(e); msg.className = 'msg err'; }
+    }
+    metti(box, el('summary', {}, T.cert_per_titolo),
+      el('p', { class: 'nota-autonomo', style: 'margin:10px 0' }, T.cert_per_avviso),
+      el('div', { class: 'modulo' }, campo(T.persona, scegli)), zona, msg);
+    if (certPerAperto) caricaPersone();
+    return [
+      el('div', { class: 'card' },
+        el('h2', {}, T.cert_titolo_ufficio, daConf ? el('span', { class: 'stato richiesta', style: 'margin-left:8px' }, T.cert_n_da_confermare(daConf)) : null),
+        el('p', { class: 'spiega', style: 'margin:0 0 10px' }, T.cert_spiega_ufficio),
+        tabella([T.persona, T.periodo, T.cert_dettagli, T.stato, ''], elenco.map(c => rigaCertificato(c, true)), T.cert_nessuno)),
+      box];
+  }
+
   // ===================================================== i miei documenti
-  async function apriDocumento(doc) {
-    // la finestra si apre subito, se no il browser la blocca
+  // la finestra si apre subito, se no il browser la blocca; «aperto» si chiama quando il file è arrivato
+  async function apriFile(bucket, percorso, nome, aperto) {
     const w = window.open('', '_blank');
     try {
-      const { data: blob, error } = await sb.storage.from(C.BUCKET).download(doc.percorso);
+      const { data: blob, error } = await sb.storage.from(bucket).download(percorso);
       if (error) throw error;
-      try { await rpc('segna_apertura', { doc: doc.id }); } catch (e) { /* l'apertura conta comunque */ }
+      if (aperto) await aperto();
       const url = URL.createObjectURL(blob);
       if (w) {
         w.location.href = url;
       } else {
         // finestra bloccata dal browser: si scarica il file, senza lasciare la pagina
-        const a = el('a', { href: url, download: (doc.titolo || 'documento').replace(/[\\/:*?"<>|]+/g, '-') +
+        const a = el('a', { href: url, download: (nome || 'documento').replace(/[\\/:*?"<>|]+/g, '-') +
           '.' + ((blob.type || '').includes('pdf') ? 'pdf' : (blob.type || '').includes('png') ? 'png' : 'jpg') });
         document.body.append(a);
         a.click();
@@ -630,6 +896,8 @@
       errore(e);
     }
   }
+  const apriDocumento = doc => apriFile(C.BUCKET, doc.percorso, doc.titolo,
+    () => rpc('segna_apertura', { doc: doc.id }).catch(() => { /* l'apertura conta comunque */ }));
 
   async function vistaDocumenti(main) {
     const docs = (await rpc('documenti_elenco', { pid: profilo.persona.id }))
@@ -1200,7 +1468,8 @@
   // ========================================================= richieste
   let filtroRichieste = 'richiesta';
   async function vistaRichieste(main) {
-    const [r, straord] = await Promise.all([rpc('richieste_elenco', { solo_stato: filtroRichieste || null }), cardStraordinariUfficio()]);
+    const [r, straord, cert] = await Promise.all([rpc('richieste_elenco', { solo_stato: filtroRichieste || null }),
+      cardStraordinariUfficio(), cardCertificatiUfficio()]);
     const leggiSolo = !gestore();
     const righe = [];
     for (const q of r) {
@@ -1258,6 +1527,7 @@
       el('div', { class: 'card' }, tabella([T.persona, T.tipo, T.periodo, { t: T.quanto, c: 'num' },
         { t: T.saldo_dopo, c: 'num' }, T.stato, T.nota_ufficio, ''], righe,
         filtroRichieste ? T.nessuna_da_decidere : T.nessuno)),
+      cert,
       straord,
       gestore() ? riquadroRegistra() : null);
   }
@@ -2669,7 +2939,10 @@
   // un quarto di giro in senso orario: l'angolo in basso a sinistra va in alto a sinistra
   const gira = (q, n) => { for (let i = 0; i < n % 4; i++) q = [q[3], q[0], q[1], q[2]]; return q; };
 
-  function controllaFoto(files) {
+  // altriTesti: le scritte per un altro documento (i certificati di malattia) al posto di quelle delle ricevute
+  const testiPagina = () => T;
+  function controllaFoto(files, altriTesti) {
+    const T = Object.assign({}, testiPagina(), altriTesti || {});
     if (!window.Ritaglio || !files.some(daRitagliare)) return Promise.resolve(files);
     return new Promise(fine => {
       let deciso = false, chiuso = false;
@@ -2678,7 +2951,7 @@
       const corpo = el('div', {});
       const carica = el('button', { class: 'btn primary', type: 'button', onclick: () => conferma() }, '');
       const conta = () => { carica.textContent = T.rit_carica(files.length); };
-      const altra = telefono() ? el('button', { class: 'btn', type: 'button', onclick: () => apriFotocamera(f => aggiungi(f)) }, T.rit_altra) : null;
+      const altra = telefono() && T.rit_altra ? el('button', { class: 'btn', type: 'button', onclick: () => apriFotocamera(f => aggiungi(f)) }, T.rit_altra) : null;
       const vista = el('div', {}, el('p', { class: 'spiega', style: 'margin:0 0 12px' }, T.rit_spiega), griglia,
         el('div', { class: 'azioni-modulo' }, carica, altra,
           el('button', { class: 'btn', type: 'button', onclick: chiudiPannello }, T.annulla)));
