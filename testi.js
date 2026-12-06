@@ -44,7 +44,7 @@ window.TESTI = {
     sez_richieste: 'Richieste', sez_persone: 'Persone', sez_archivio: 'Archivio documenti',
     area: 'Area', area_mio: 'Per me', area_gestione: 'Gestione', sezioni: 'Sezioni',
     da_decidere_n: n => n === 1 ? '1 cosa da decidere' : `${n} cose da decidere`,
-    sez_presenze: 'Presenze', sez_riepilogo: 'Riepilogo',
+    sez_presenze: 'Presenze', sez_riepilogo: 'Riepilogo', sez_calendario: 'Calendario',
     altra_lingua: 'EN',
 
     // comuni
@@ -265,6 +265,21 @@ window.TESTI = {
     // presenze
     esporta: 'Scarica per Excel', in_attesa: n => `${n} in attesa`,
     presenze_spiega: 'Prospetto del mese per il consulente del lavoro: ore e assenze approvate. Le richieste ancora in attesa non sono contate.',
+    // calendario di Gestione (6/12/2026)
+    calendario_spiega: 'Ferie, permessi e altre assenze dei dipendenti, mese per mese. Le richieste ancora in attesa sono a righe. Fine settimana, giorni non lavorativi e festività non contano (vedi la legenda).',
+    cal_tutte: 'Tutte le società', cal_prec: 'Mese precedente', cal_succ: 'Mese successivo', cal_oggi: 'Questo mese',
+    cal_mostra_attesa: 'Mostra le richieste in attesa',
+    cal_persone: n => n === 1 ? '1 persona' : `${n} persone`,
+    cal_assenti: 'Assenti', cal_assenti_soc: s => `Assenti · ${s}`, cal_assenti_tutte: 'Assenti in tutto',
+    cal_assenti_giorno: (n, a) => (n === 1 ? '1 persona assente' : `${n} persone assenti`) + (a ? ` (${a} in attesa)` : ''),
+    cal_in_attesa: n => n === 1 ? 'In questo mese 1 richiesta è in attesa di decisione.' : `In questo mese ${n} richieste sono in attesa di decisione.`,
+    cal_vai_richieste: 'Vai alle richieste', cal_nessuno: 'Nessun dipendente in questo mese.',
+    cal_tocca: 'Tocca un’assenza per vederne i dettagli.',
+    cal_fuori: 'Fuori dal rapporto di lavoro', cal_riposo: 'Giorno non lavorativo',
+    cal_cat_ferie: 'Ferie', cal_cat_permesso: 'Permessi', cal_cat_malattia: 'Malattia', cal_cat_congedo: 'Congedi',
+    cal_cat_altro: 'Altre assenze', cal_leg_attesa: 'In attesa', cal_leg_festa: 'Festività',
+    cal_leg_mezza: 'mezza giornata', cal_leg_ore: 'ore di permesso',
+    err_periodo_non_valido: 'Periodo non valido.',
     dettaglio: 'Dettaglio assenze',
 
     // riepilogo
@@ -513,7 +528,7 @@ window.TESTI = {
     sez_richieste: 'Requests', sez_persone: 'People', sez_archivio: 'Document archive',
     area: 'Area', area_mio: 'My area', area_gestione: 'Management', sezioni: 'Sections',
     da_decidere_n: n => n === 1 ? '1 item to decide' : `${n} items to decide`,
-    sez_presenze: 'Attendance', sez_riepilogo: 'Summary',
+    sez_presenze: 'Attendance', sez_riepilogo: 'Summary', sez_calendario: 'Calendar',
     altra_lingua: 'IT',
 
     carica_errore: 'The data cannot be loaded. Try again shortly.',
@@ -723,6 +738,21 @@ window.TESTI = {
 
     esporta: 'Download for Excel', in_attesa: n => `${n} pending`,
     presenze_spiega: 'Monthly sheet for the payroll consultant: hours and approved absences. Pending requests are not counted.',
+    // management calendar (6/12/2026)
+    calendario_spiega: 'Holidays, leave and other absences of employees, month by month. Pending requests are striped. Weekends, non-working days and public holidays do not count (see the legend).',
+    cal_tutte: 'All companies', cal_prec: 'Previous month', cal_succ: 'Next month', cal_oggi: 'This month',
+    cal_mostra_attesa: 'Show pending requests',
+    cal_persone: n => n === 1 ? '1 person' : `${n} people`,
+    cal_assenti: 'Absent', cal_assenti_soc: s => `Absent · ${s}`, cal_assenti_tutte: 'Absent in total',
+    cal_assenti_giorno: (n, a) => (n === 1 ? '1 person absent' : `${n} people absent`) + (a ? ` (${a} pending)` : ''),
+    cal_in_attesa: n => n === 1 ? '1 request is awaiting a decision this month.' : `${n} requests are awaiting a decision this month.`,
+    cal_vai_richieste: 'Go to requests', cal_nessuno: 'No employees this month.',
+    cal_tocca: 'Tap an absence to see its details.',
+    cal_fuori: 'Outside employment', cal_riposo: 'Non-working day',
+    cal_cat_ferie: 'Holiday', cal_cat_permesso: 'Time off', cal_cat_malattia: 'Sickness', cal_cat_congedo: 'Family leave',
+    cal_cat_altro: 'Other absences', cal_leg_attesa: 'Pending', cal_leg_festa: 'Public holiday',
+    cal_leg_mezza: 'half day', cal_leg_ore: 'hours of time off',
+    err_periodo_non_valido: 'Invalid period.',
     dettaglio: 'Absence details',
 
     riepilogo_spiega: 'Hours and leave per person. Absences other than leave are added up, without the reason.',

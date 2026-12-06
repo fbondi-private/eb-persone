@@ -336,3 +336,76 @@ details.card > summary{cursor:pointer; font-weight:600}
 .registro-settimane{display:flex; flex-wrap:wrap; gap:6px}
 input.ore-giorno{width:5.5em; text-align:right}
 input.ore-giorno.errato{border-color:var(--neg); background:var(--neg-soft)}
+
+/* calendario di Gestione (6/12/2026): una riga per persona, una colonna per giorno */
+:root{--cal-ferie:#23804f; --cal-permesso:#2b62c4; --cal-malattia:#c2412d; --cal-congedo:#7a4fb8; --cal-altro:#6b7280}
+.cat-ferie{--c:var(--cal-ferie)} .cat-permesso{--c:var(--cal-permesso)} .cat-malattia{--c:var(--cal-malattia)}
+.cat-congedo{--c:var(--cal-congedo)} .cat-altro{--c:var(--cal-altro)}
+.cal-mese{display:inline-flex; align-items:center; gap:6px}
+.cal-mese strong{min-width:132px; text-align:center; font-size:14.5px; text-transform:capitalize}
+.cal-mese .btn.piccolo{font-size:16px; line-height:1; padding:4px 10px}
+.cal-spunta{margin:0 0 10px}
+.cal-avviso{margin:0 0 10px; font-size:13.5px; color:var(--warn)}
+.cal-avviso .btn{margin-left:6px}
+.cal-box{overflow-x:auto; margin:0 -4px; -webkit-overflow-scrolling:touch}
+table.cal{border-collapse:separate; border-spacing:0; width:auto; min-width:100%; table-layout:fixed; font-size:12px}
+table.cal th, table.cal td{padding:0; height:30px; width:28px; min-width:28px; text-align:center; vertical-align:middle;
+  border-bottom:1px solid var(--line-soft); text-transform:none; letter-spacing:0; font-weight:500}
+table.cal .nome{position:sticky; left:0; z-index:1; width:172px; min-width:172px; max-width:172px; padding:0 10px 0 2px;
+  text-align:left; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; background:var(--surface);
+  color:var(--ink); font-size:13px; border-right:1px solid var(--line)}
+table.cal thead th{height:38px; border-bottom:1px solid var(--line); color:var(--muted); font-size:11px; line-height:1.2}
+table.cal thead th.nome{color:var(--muted); font-size:11px; text-transform:uppercase; letter-spacing:.05em}
+table.cal thead th.giorno span{display:block; font-weight:500}
+table.cal thead th.giorno b{display:inline-block; min-width:20px; font-size:12px; color:var(--ink-2); font-weight:600; border-radius:10px}
+table.cal thead th.fs b, table.cal thead th.fs span{color:var(--faint)}
+table.cal thead th.oggi b{background:var(--accent); color:#fff}
+table.cal .lun{border-left:1px solid var(--line)}
+table.cal td.oggi{box-shadow:inset 1px 0 0 var(--accent), inset -1px 0 0 var(--accent)}
+table.cal td.riposo{background:var(--line-soft)}
+table.cal td.festa{background:var(--warn-soft)}
+table.cal td.fuori{background:repeating-linear-gradient(135deg, var(--line-soft) 0 3px, transparent 3px 7px)}
+table.cal td.ass{padding:3px 0}
+table.cal td.ass button{display:block; width:calc(100% - 2px); height:22px; margin:0 1px; padding:0; border:0; border-radius:5px;
+  background:var(--c); color:#fff; font:inherit; font-size:10.5px; font-weight:700; cursor:pointer}
+table.cal td.ass.segue button{border-top-left-radius:0; border-bottom-left-radius:0; margin-left:0; width:calc(100% - 1px)}
+table.cal td.ass.continua button{border-top-right-radius:0; border-bottom-right-radius:0; margin-right:0; width:calc(100% - 1px)}
+table.cal td.ass.segue.continua button{width:100%}
+table.cal td.ass.attesa button{background:repeating-linear-gradient(135deg, var(--c) 0 2.5px, transparent 2.5px 6px);
+  box-shadow:inset 0 0 0 1.5px var(--c); color:var(--ink); text-shadow:0 0 3px var(--surface), 0 0 3px var(--surface)}
+table.cal td.ass.piu button{box-shadow:inset 0 -3px 0 rgba(0,0,0,.28)}
+table.cal td.ass.attesa.piu button{box-shadow:inset 0 0 0 1.5px var(--c), inset 0 -3px 0 rgba(0,0,0,.28)}
+table.cal td.ass button:focus-visible{outline:2px solid var(--ink); outline-offset:1px}
+table.cal td.ass.scelta button{outline:2px solid var(--ink); outline-offset:1px; position:relative; z-index:0}
+table.cal tr.gruppo th{height:auto; padding:14px 0 6px; text-align:left; background:var(--surface); border-bottom:1px solid var(--line)}
+table.cal tr.gruppo th span{position:sticky; left:2px; font-size:12px; font-weight:600; text-transform:uppercase;
+  letter-spacing:.05em; color:var(--muted)}
+table.cal tr.gruppo:first-child th{padding-top:6px}
+table.cal tr.conta td, table.cal tr.conta th{height:26px; font-size:11.5px; color:var(--faint); border-bottom:1px solid var(--line);
+  font-variant-numeric:tabular-nums}
+table.cal tr.conta th.nome{color:var(--muted); font-size:12px}
+table.cal tr.conta td.si{color:var(--ink-2); font-weight:700}
+table.cal tr.totale td, table.cal tr.totale th{border-top:1px solid var(--line); background:var(--surface-2)}
+table.cal tr.totale th.nome{background:var(--surface-2); color:var(--ink-2)}
+.cal-legenda{display:flex; flex-wrap:wrap; gap:6px 16px; margin:12px 0 0; font-size:12.5px; color:var(--ink-2)}
+.cal-legenda > span{display:inline-flex; align-items:center; gap:6px}
+.cal-legenda > span > span{font-size:11px; font-weight:700; color:var(--muted); min-width:14px; text-align:center}
+.cal-segno{display:inline-block; flex:none; width:14px; height:14px; border-radius:4px; background:var(--c, var(--line))}
+.cal-segno.attesa{background:repeating-linear-gradient(135deg, var(--c) 0 2.5px, transparent 2.5px 6px); box-shadow:inset 0 0 0 1.5px var(--c)}
+.cal-segno.festa{background:var(--warn-soft); box-shadow:inset 0 0 0 1px var(--line)}
+.cal-segno.riposo{background:var(--line-soft); box-shadow:inset 0 0 0 1px var(--line)}
+.cal-dettaglio{margin-top:12px; padding:10px 12px; border-radius:10px; background:var(--surface-2); font-size:13.5px}
+.cal-dettaglio p{margin:0}
+.cal-dettaglio .cal-chi{margin-bottom:6px}
+.cal-dettaglio .cal-ass{display:flex; flex-wrap:wrap; align-items:center; gap:4px 8px; margin:4px 0}
+.cal-dettaglio .cal-ass .sotto{flex-basis:100%; padding-left:22px}
+.cal-dettaglio .btn{margin-top:8px}
+@media (max-width:760px){
+  table.cal .nome{width:118px; min-width:118px; max-width:118px; font-size:12.5px}
+  table.cal th, table.cal td{width:26px; min-width:26px}
+  .cal-mese strong{min-width:0}
+}
+@media print{
+  .cal-box{overflow:visible}
+  table.cal .nome{position:static}
+}
