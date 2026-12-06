@@ -3527,7 +3527,7 @@ tfoot td{border-top:1.5px solid #1f2328;border-bottom:0;font-weight:700}
         T.nessuna_commessa_ancora)));
   }
 
-  const filtriEstratto = { dal: '', al: '', daApprovare: false, bozze: false, soloRifatturabili: true, persone: true };
+  const filtriEstratto = { dal: '', al: '', daApprovare: false, bozze: false, persone: true, vista: 'interno' };
   async function apriCommessa(id) {
     let c;
     try { elencoCommesse = await rpc('commesse_elenco'); c = elencoCommesse.find(x => x.id === id); } catch (e) { errore(e); return; }
@@ -3568,15 +3568,21 @@ tfoot td{border-top:1.5px solid #1f2328;border-bottom:0;font-weight:700}
             el('label', { class: 'campo spunta' }, f.attiva, T.attiva_commessa)),
           el('div', { class: 'azioni-modulo' }, el('button', { class: 'btn primary', type: 'submit' }, T.salva_btn), msg))));
     }
-    // --- estratto
+    // --- spese della commessa: report interno (tutte le spese imputate alla
+    // commessa) ed estratto per il cliente (solo quelle da rifatturare). Chiesto da
+    // Franco il 6/12/2026: «da rifatturare» non decide se una spesa si vede, decide
+    // solo se va al cliente. Nel report interno chi approva la segna o la toglie.
     const fe = filtriEstratto;
     const dal = el('input', { type: 'date', value: fe.dal }), al = el('input', { type: 'date', value: fe.al });
     const daApprovare = el('input', { type: 'checkbox', checked: fe.daApprovare });
     const bozze = el('input', { type: 'checkbox', checked: fe.bozze });
-    const soloRif = el('input', { type: 'checkbox', checked: fe.soloRifatturabili });
     const persone = el('input', { type: 'checkbox', checked: fe.persone });
+    // le due spunte sugli stati servono solo all'estratto per il cliente
+    const spuntaInviate = el('label', { class: 'campo spunta', hidden: fe.vista !== 'cliente' }, daApprovare, T.includi_da_approvare);
+    const spuntaBozze = el('label', { class: 'campo spunta', hidden: fe.vista !== 'cliente' }, bozze, T.includi_bozze);
+    const vista = el('div', { class: 'aree vista-report', role: 'group', 'aria-label': T.vista_report });
     const box = el('div', {}, el('p', { class: 'carica' }, T.carico));
-    let righe = [];
+    let tutte = [];
     const cambi = {};
     const converti = async r => {
       if (r.importo == null) return null;
@@ -3587,33 +3593,38 @@ tfoot td{border-top:1.5px solid #1f2328;border-bottom:0;font-weight:700}
       const t = cambi[k];
       return t && t.cambio ? Math.round(Number(r.importo) * Number(t.cambio) * 100) / 100 : null;
     };
-    const disegna = async () => {
-      Object.assign(fe, { dal: dal.value, al: al.value, daApprovare: daApprovare.checked, bozze: bozze.checked, soloRifatturabili: soloRif.checked, persone: persone.checked });
+    const somma = l => Math.round(l.reduce((t, r) => t + (r.in_commessa || 0), 0) * 100) / 100;
+    // tutte le spese della commessa nel periodo, in qualunque stato (note respinte escluse)
+    const carica = async () => {
+      Object.assign(fe, { dal: dal.value, al: al.value });
       metti(box, el('p', { class: 'carica' }, T.carico));
-      const stati = ['approvata', 'rimborsata', ...(daApprovare.checked ? ['inviata'] : []),
-        ...(bozze.checked ? ['bozza', 'da_correggere'] : [])];
-      let est;
-      try {
-        est = await rpc('commessa_estratto', { cid: c.id, dal: dal.value || null, al: al.value || null,
-          stati, solo_rifatturabili: soloRif.checked });
-      } catch (e) { metti(box, el('p', { class: 'vuoto' }, T.carica_errore)); errore(e); return; }
-      righe = est.righe;
-      // tutte le spese della commessa nel periodo (note respinte escluse), per dire
-      // quali restano fuori dall'estratto e quale spunta le fa entrare: note non
-      // inviate (bozza, da correggere), note inviate e non approvate, spese non
-      // segnate da rifatturare
-      let tutte = [];
       try {
         tutte = (await rpc('commessa_estratto', { cid: c.id, dal: dal.value || null, al: al.value || null,
           stati: ['bozza', 'da_correggere', 'inviata', 'approvata', 'rimborsata'], solo_rifatturabili: false })).righe;
-      } catch (e) { tutte = []; }
-      const inBozza = bozze.checked ? [] : tutte.filter(r => r.stato === 'bozza' || r.stato === 'da_correggere');
-      const daApprov = daApprovare.checked ? [] : tutte.filter(r => r.stato === 'inviata');
-      const nonRif = soloRif.checked ? tutte.filter(r => !r.rifatturabile && stati.includes(r.stato)) : [];
+      } catch (e) { metti(box, el('p', { class: 'vuoto' }, T.carica_errore)); errore(e); return; }
+      for (const r of tutte) r.in_commessa = await converti(r);
+      mostra();
+    };
+    const mostra = () => {
+      Object.assign(fe, { daApprovare: daApprovare.checked, bozze: bozze.checked, persone: persone.checked });
+      const interno = fe.vista !== 'cliente';
+      const stati = ['approvata', 'rimborsata', ...(daApprovare.checked ? ['inviata'] : []),
+        ...(bozze.checked ? ['bozza', 'da_correggere'] : [])];
+      const daRif = tutte.filter(r => r.rifatturabile);
+      const perCliente = daRif.filter(r => stati.includes(r.stato));
+      const righe = interno ? tutte : perCliente;
+      metti(vista, [['interno', T.report_interno, tutte.length], ['cliente', T.estratto, perCliente.length]].map(([v, t, n]) =>
+        el('button', { class: 'area-btn', type: 'button', 'aria-pressed': String(interno ? v === 'interno' : v === 'cliente'),
+          onclick: () => { fe.vista = v; mostra(); } }, t, el('span', { class: 'conta' }, String(n)))));
+      spuntaInviate.hidden = spuntaBozze.hidden = interno;
+      // per il cliente: le spese da rifatturare che restano fuori e la spunta che le fa
+      // entrare; quelle non da rifatturare restano nel report interno
+      const inBozza = interno || bozze.checked ? [] : daRif.filter(r => r.stato === 'bozza' || r.stato === 'da_correggere');
+      const daApprov = interno || daApprovare.checked ? [] : daRif.filter(r => r.stato === 'inviata');
+      const nonRif = interno ? 0 : tutte.length - daRif.length;
       const noteBozza = [...new Set(inBozza.map(r => r.numero))].sort((a, b) => a - b).map(n => T.nota_n(n)).join(', ');
-      for (const r of righe) r.in_commessa = await converti(r);
       const mancanti = righe.filter(r => r.in_commessa == null).length;
-      const totale = Math.round(righe.reduce((t, r) => t + (r.in_commessa || 0), 0) * 100) / 100;
+      const totale = somma(righe);
       const tr = righe.map(r => el('tr', {},
         el('td', {}, data(r.data)),
         persone.checked ? el('td', {}, r.persona) : null,
@@ -3621,38 +3632,47 @@ tfoot td{border-top:1.5px solid #1f2328;border-bottom:0;font-weight:700}
           r.km != null ? `${num(r.km)} ${r.unita || 'km'} · ${r.partenza || ''} → ${r.arrivo || ''}` : null].filter(Boolean).join(' · '))),
         el('td', { class: 'num' }, soldi(r.importo, r.valuta)),
         el('td', { class: 'num' }, r.in_commessa != null ? soldi(r.in_commessa, c.valuta) : el('span', { class: 'attenzione' }, T.cambio_mancante_riga)),
-        el('td', {}, T.nota_n(r.numero), el('span', { class: 'sotto' }, T['nota_' + r.stato] || r.stato),
-          r.rifatturabile ? null : el('span', { class: 'sotto' }, T.non_rifatturabile)),
+        el('td', {}, T.nota_n(r.numero), el('span', { class: 'sotto' }, T['nota_' + r.stato] || r.stato)),
+        interno ? el('td', {}, r.gestisci
+          ? el('input', { type: 'checkbox', checked: !!r.rifatturabile,
+              'aria-label': `${T.rifatturabile_lbl}: ${data(r.data)} ${r.descrizione || ''}`.trim(),
+              onchange: async e => {
+                const si = e.target.checked;
+                try { await rpc('spesa_commessa', { sid: r.id, cid: c.id, rifatturabile: si }); r.rifatturabile = si; avviso(T.salvato); mostra(); }
+                catch (x) { e.target.checked = !si; errore(x); }
+              } })
+          : (r.rifatturabile ? T.si : T.no)) : null,
         el('td', { class: 'azioni' }, r.gestisci ? conConferma(T.togli_da_commessa, T.conferma_togli_commessa, async () => {
-          try { await rpc('spesa_commessa', { sid: r.id, cid: null, rifatturabile: true }); avviso(T.salvato); disegna(); }
+          try { await rpc('spesa_commessa', { sid: r.id, cid: null, rifatturabile: true }); avviso(T.salvato); carica(); }
           catch (e) { errore(e); }
         }, 'neg') : null)));
       const intest = [T.data_spesa, persone.checked ? T.persona : null, T.motivo, { t: T.importo, c: 'num' },
-        { t: T.importo_in(c.valuta), c: 'num' }, T.nota_col, ''].filter(Boolean);
-      metti(box, 
+        { t: T.importo_in(c.valuta), c: 'num' }, T.nota_col, interno ? T.col_da_rifatturare : null, ''].filter(Boolean);
+      metti(box,
         inBozza.length ? el('p', { class: 'attenzione', role: 'note' }, T.estratto_in_bozza(inBozza.length, noteBozza)) : null,
         daApprov.length ? el('p', { class: 'attenzione', role: 'note' }, T.estratto_da_approvare(daApprov.length)) : null,
-        nonRif.length ? el('p', { class: 'attenzione', role: 'note' }, T.estratto_non_rifatturabili(nonRif.length)) : null,
-        tabella(intest, tr, T.nessuna_spesa_commessa),
+        nonRif ? el('p', { class: 'spiega', role: 'note' }, T.estratto_non_rifatturabili(nonRif)) : null,
+        tabella(intest, tr, interno ? T.nessuna_spesa_interna : T.nessuna_spesa_commessa),
         righe.length ? el('p', { class: 'totale-estratto' }, `${T.totale}: `, el('strong', {}, soldi(totale, c.valuta)),
+          interno ? ' · ' + T.di_cui_rifatturare(soldi(somma(daRif), c.valuta)) : null,
           mancanti ? el('span', { class: 'attenzione' }, ' · ' + T.righe_senza_cambio(mancanti)) : null) : null,
         el('div', { class: 'azioni-modulo' },
-          el('button', { class: 'btn primary', type: 'button', disabled: !righe.length, onclick: () => stampaEstratto(c, righe, totale, persone.checked) }, T.pdf_cliente),
-          el('button', { class: 'btn', type: 'button', disabled: !righe.length, onclick: () => csvEstratto(c, righe) }, T.scarica_csv)));
+          el('button', { class: 'btn primary', type: 'button', disabled: !righe.length,
+            onclick: () => stampaEstratto(c, righe, totale, persone.checked, interno) }, interno ? T.stampa_interno : T.pdf_cliente),
+          el('button', { class: 'btn', type: 'button', disabled: !righe.length, onclick: () => csvEstratto(c, righe, interno) }, T.scarica_csv)));
     };
-    [dal, al, daApprovare, bozze, soloRif, persone].forEach(x => x.addEventListener('change', disegna));
-    corpo.append(el('div', { class: 'card' }, el('h3', {}, T.estratto),
-      el('p', { class: 'spiega', style: 'margin:2px 0 10px' }, T.estratto_spiega(c.valuta)),
-      el('div', { class: 'filtri' }, campo(T.disp_dal, dal), campo(T.disp_al, al),
-        el('label', { class: 'campo spunta' }, daApprovare, T.includi_da_approvare),
-        el('label', { class: 'campo spunta' }, bozze, T.includi_bozze),
-        el('label', { class: 'campo spunta' }, soloRif, T.solo_rifatturabili),
+    [dal, al].forEach(x => x.addEventListener('change', carica));
+    [daApprovare, bozze, persone].forEach(x => x.addEventListener('change', mostra));
+    corpo.append(el('div', { class: 'card' }, el('h3', {}, T.spese_commessa),
+      el('p', { class: 'spiega', style: 'margin:2px 0 10px' }, T.spese_commessa_spiega(c.valuta)),
+      vista,
+      el('div', { class: 'filtri' }, campo(T.disp_dal, dal), campo(T.disp_al, al), spuntaInviate, spuntaBozze,
         el('label', { class: 'campo spunta' }, persone, T.mostra_persone)),
       box));
-    disegna();
+    carica();
   }
 
-  function csvEstratto(c, righe) {
+  function csvEstratto(c, righe, interno) {
     const n2 = v => (v == null || v === '' ? '' : (L === 'it' ? String(Number(v)).replace('.', ',') : String(Number(v))));
     const out = [[T.data_spesa, T.persona, T.categoria, T.motivo, T.esercente, T.paese, T.importo, T.valuta, T.importo_in(c.valuta),
       T.iva_col, T.iva_per_aliquota, T.importo_esente, T.nota_col, T.stato, T.rifatturabile_lbl]];
@@ -3660,12 +3680,13 @@ tfoot td{border-top:1.5px solid #1f2328;border-bottom:0;font-weight:700}
       r.paese, n2(r.importo), r.valuta, n2(r.in_commessa), n2(r.iva),
       (r.iva_righe || []).map(x => `${n2(x.aliquota)}%: ${n2(x.imponibile)} + ${n2(x.imposta)}`).join('; '), n2(r.importo_esente),
       r.numero, T['nota_' + r.stato] || r.stato, r.rifatturabile ? T.si : T.no]);
-    scaricaCsv(`commessa-${c.codice}.csv`, out);
+    scaricaCsv(`commessa-${c.codice}-${interno ? 'interno' : 'cliente'}.csv`, out);
   }
 
   // la nota spese per il cliente: intestazione, spese convertite nella valuta della commessa, totale e ricevute
-  // (l'estratto conto della carta no: ha anche righe che al cliente non vanno mostrate)
-  async function stampaEstratto(c, righe, totale, conPersone) {
+  // (l'estratto conto della carta no: ha anche righe che al cliente non vanno mostrate). Con «interno» è il
+  // report interno: tutte le spese, con la nota, il suo stato e se sono da rifatturare.
+  async function stampaEstratto(c, righe, totale, conPersone, interno) {
     const w = window.open('', '_blank');
     if (!w) return;
     const { voci, rif } = allegatiNumerati(righe, r => ({
@@ -3678,18 +3699,26 @@ tfoot td{border-top:1.5px solid #1f2328;border-bottom:0;font-weight:700}
         r.km != null ? `${num(r.km)} ${r.unita || 'km'} · ${r.partenza || ''} → ${r.arrivo || ''}` : null].filter(Boolean).join(' · '))}</span></td>
       ${estere ? `<td class="num">${escH(soldi(r.importo, r.valuta))}</td>` : ''}
       <td class="num">${escH(r.in_commessa != null ? soldi(r.in_commessa, c.valuta) : T.cambio_mancante_riga)}</td>
+      ${interno ? `<td>${escH(T.nota_n(r.numero))}<span class="pic">${escH(T['nota_' + r.stato] || r.stato)}</span></td>
+      <td>${escH(r.rifatturabile ? T.si : T.no)}</td>` : ''}
       <td>${rifTesto(rif.get(r))}</td></tr>`).join('');
     const prima = 3 + (conPersone ? 1 : 0) + (estere ? 1 : 0);
-    scriviFoglio(w, T.nota_cliente_titolo(c.codice), `${T.st_generato(data(oggi()))} · ${T.commessa} ${c.codice}`, `
-      ${testaFoglio({ tipo: T.st_nota_cliente, titolo: c.nome, sotto: c.cliente ? T.per_cliente(c.cliente) : '', soc: c.societa })}
+    const daRif = Math.round(righe.filter(r => r.rifatturabile).reduce((t, r) => t + (r.in_commessa || 0), 0) * 100) / 100;
+    scriviFoglio(w, interno ? T.report_interno_titolo(c.codice) : T.nota_cliente_titolo(c.codice),
+      `${T.st_generato(data(oggi()))} · ${T.commessa} ${c.codice}`, `
+      ${testaFoglio({ tipo: interno ? T.st_report_interno : T.st_nota_cliente, titolo: c.nome,
+        sotto: c.cliente ? T.per_cliente(c.cliente) : '', soc: c.societa })}
       ${infoFoglio([[T.cliente, c.cliente], [T.commessa, c.codice], [T.st_periodo, periodoDi(righe)], [T.st_valuta, c.valuta]])}
-      ${cifreFoglio([[T.st_spese, String(righe.length)], [T.st_allegati, String(voci.length)], [T.totale, soldi(totale, c.valuta), true]])}
+      ${cifreFoglio([[T.st_spese, String(righe.length)], [T.st_allegati, String(voci.length)],
+        ...(interno ? [[T.col_da_rifatturare, soldi(daRif, c.valuta)]] : []), [T.totale, soldi(totale, c.valuta), true]])}
       <h2>${escH(T.st_dettaglio)}</h2>
       <table><thead><tr><th class="n">#</th><th>${escH(T.data_spesa)}</th>${conPersone ? `<th>${escH(T.persona)}</th>` : ''}
         <th class="motivo">${escH(T.motivo)}</th>${estere ? `<th class="num">${escH(T.importo_originale)}</th>` : ''}
-        <th class="num">${escH(T.importo_in(c.valuta))}</th><th>${escH(T.st_rif)}</th></tr></thead>
+        <th class="num">${escH(T.importo_in(c.valuta))}</th>${interno ? `<th>${escH(T.nota_col)}</th><th>${escH(T.col_da_rifatturare)}</th>` : ''}
+        <th>${escH(T.st_rif)}</th></tr></thead>
         <tbody>${tr}</tbody>
-        <tfoot><tr><td colspan="${prima}">${escH(T.totale)}</td><td class="num">${escH(soldi(totale, c.valuta))}</td><td></td></tr></tfoot></table>
+        <tfoot><tr><td colspan="${prima}">${escH(T.totale)}</td><td class="num">${escH(soldi(totale, c.valuta))}</td>
+          <td colspan="${interno ? 3 : 1}"></td></tr></tfoot></table>
       <p class="spiega">${escH(estere ? T.cambi_nota : voci.length ? T.st_allegati_spiega(voci.length) : '')}</p>`);
     await ricevuteNelFoglio(w, voci);
   }
