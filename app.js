@@ -274,6 +274,8 @@
   // l'interruttore in testata e vede solo le schede dell'area in cui si trova; chi ne ha una sola non vede
   // l'interruttore (chiesto da Franco il 3/12/2026, proposta B).
   const SEZIONI = [
+    // timbratura da remoto (migrazione 35): per chi l'ha accesa, dipendente o collaboratore; per prima, si usa ogni giorno
+    { id: 'timbratura', area: 'mio', t: 'sez_timbratura', se: () => !!(profilo.persona && profilo.persona.timbratura), vista: vistaTimbratura },
     { id: 'assenze', area: 'mio', t: 'sez_assenze', se: dipendente, vista: vistaAssenze },
     { id: 'colleghi', area: 'mio', t: 'sez_colleghi', se: dipendente, vista: vistaColleghi },
     { id: 'disponibilita', area: 'mio', t: 'sez_disponibilita', se: collaboratore, vista: vistaDisponibilita },
@@ -456,6 +458,8 @@
       const r = await rpc('richieste_elenco', { solo_stato: 'richiesta' });
       daDecidere = r.filter(x => x.puoi_decidere || x.puoi_decidere_rinuncia).length;
     } catch (e) { daDecidere = 0; }
+    try { daDecidere += (await rpc('straordinari_elenco', { solo_stato: 'richiesta' })).filter(x => x.puoi_decidere).length; }
+    catch (e) { /* resta il conto delle assenze */ }
     try { noteDaApprovare = (await rpc('note_elenco', { solo: 'da_approvare' })).length; } catch (e) { noteDaApprovare = 0; }
   }
 
@@ -700,7 +704,8 @@
     const s = await rpc('registro_settimana', { pid, lunedi });
     const box = el('div', { class: 'card' });
     const msg = el('p', { class: 'msg', role: 'status' });
-    const valore = d => Number(d.ore != null ? d.ore : d.previste);
+    // le ore già scritte, altrimenti quelle timbrate (migrazione 35), altrimenti le previste
+    const valore = d => Number(d.ore != null ? d.ore : d.timbrate != null ? d.timbrate : d.previste);
     const vai = async l => {
       try { box.replaceWith(await cardRegistro(pid, l, opz)); if (opz.cambia) opz.cambia(l); } catch (e) { errore(e); }
     };
@@ -747,8 +752,9 @@
       }
     }
     const dopoConferma = d => s.confermata && d.modificato_il && new Date(d.modificato_il) > new Date(s.confermata_il);
-    const nota = d => !d.rapporto ? T.reg_fuori : d.festivo ? d.festivo
-      : d.assenze.map(a => `${nomeTipo(null, a.tipo)} ${num(a.ore)} h`).join(', ');
+    const nota = d => [!d.rapporto ? T.reg_fuori : d.festivo ? d.festivo
+      : d.assenze.map(a => `${nomeTipo(null, a.tipo)} ${num(a.ore)} h`).join(', '),
+      d.rapporto && d.timbrate != null ? T.reg_timbrate(num(d.timbrate)) : ''].filter(Boolean).join(' · ');
     const righe = s.giorni.map((d, i) => el('tr', {},
       el('td', {}, giornoBreve(d.giorno)),
       el('td', { class: 'num' }, d.rapporto ? num(d.previste) : '–'),
@@ -780,10 +786,421 @@
     return box;
   }
 
+  // ===================================================== timbratura da remoto (migrazione 35)
+  // Chiesta da Franco il 6/12/2026. Chi lavora da remoto segna inizio, pause e fine del lavoro; nel calendario, accanto
+  // al nome, un semaforo dice se è al lavoro (verde), in pausa (arancione) o no (spento): solo lo stato di adesso, mai
+  // gli orari. Si accende per persona dalla scheda (ufficio personale), non per dirigenti e manager. Per i dipendenti le
+  // ore timbrate diventano le ore lavorate del foglio presenze; le ore in più sono straordinari da autorizzare (chiesti
+  // prima dalla persona o autorizzati dopo dall'ufficio) e da recuperare nel mese. Per i collaboratori esterni solo
+  // presenza e assenza: niente ore né straordinari, e si tiene solo la giornata di oggi.
+  const AZIONI_TIMB = ['entrata', 'pausa', 'ripresa', 'uscita'];
+  // ore in h:mm (7,5 → 7:30)
+  const hm = h => { const n = Number(h) || 0, m = Math.round(Math.abs(n) * 60);
+    return `${n < 0 ? '−' : ''}${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`; };
+  const fusoDi = soc => (societa.find(s => s.id === soc) || {}).fuso || undefined;
+  const oraDi = (ts, fuso) => new Date(ts).toLocaleTimeString(loc(), { hour: '2-digit', minute: '2-digit', timeZone: fuso });
+  const SEM = { al_lavoro: 'sem_al_lavoro', in_pausa: 'sem_in_pausa', fuori: 'sem_fuori' };
+  const pallino = (pid, s, grande) => el('i', { class: 'semaforo s-' + (s || 'fuori') + (grande ? ' grande' : ''),
+    'data-pid': pid || null, role: 'img', title: T[SEM[s] || SEM.fuori], 'aria-label': T[SEM[s] || SEM.fuori] });
+  // gli intervalli di lavoro di una giornata: «08:00–12:00 · 12:30–18:00» («…» se ancora aperto)
+  const intervalliDi = (g, fuso) => {
+    const out = []; let da = null;
+    for (const x of g.timbrature) {
+      if (x.azione === 'entrata' || x.azione === 'ripresa') da = x;
+      else if (da) { out.push(`${oraDi(da.quando, fuso)}–${oraDi(x.quando, fuso)}`); da = null; }
+    }
+    if (da) out.push(`${oraDi(da.quando, fuso)}–…`);
+    return out.join(' · ');
+  };
+  let meseTimb = null, timbGiorno = null, timbDimAperta = false, meseGiorno = null;
+
+  async function vistaTimbratura(main) {
+    const t = await rpc('timbratura_oggi');
+    const testa = el('div', { class: 'sezione-testa' }, el('div', {}, el('h1', {}, T.sez_timbratura),
+      el('p', { class: 'spiega' }, t.dipendente ? T.timb_spiega : T.timb_spiega_collaboratore)));
+    if (!t.attiva) { metti(main, testa, el('p', { class: 'vuoto' }, T.timb_spenta)); return; }
+    const dip = !!t.dipendente;
+    if (!meseTimb || meseTimb > t.oggi) meseTimb = t.oggi.slice(0, 8) + '01';
+    const mese = dip ? await rpc('timbrature_mese', { pid: profilo.persona.id, mese: meseTimb }) : null;
+    metti(main, testa,
+      cardOggi(t),
+      t.da_sistemare.length ? el('p', { class: 'msg err' }, T.timb_da_sistemare(t.da_sistemare.map(g => giornoBreve(g)).join(', '))) : null,
+      cardDimenticata(t),
+      dip ? cardMeseTimb(mese, {
+        titolo: T.timb_mese, giorno: meseGiorno, scelto: g => { meseGiorno = g; },
+        strumenti: selectMese(meseTimb, e => { meseTimb = e.target.value; meseGiorno = null; mostraSezione(); }),
+        dopo: g => { meseGiorno = g; return mostraSezione({ silenzioso: true }); } }) : null,
+      dip ? cardStraordinari(t) : null);
+  }
+
+  // oggi: il semaforo grande, i pulsanti, le ore che passano e le timbrature del giorno
+  function cardOggi(t) {
+    const g = t.giornata, fuso = t.fuso, caricata = Date.now();
+    const ore = el('p', { class: 'timb-ore' });
+    const msg = el('p', { class: 'msg', role: 'status' });
+    const statoTesto = g.stato === 'al_lavoro' ? T.timb_al_lavoro(oraDi(g.dal, fuso))
+      : g.stato === 'in_pausa' ? T.timb_in_pausa(oraDi(g.dal, fuso))
+        : g.uscita ? T.timb_chiusa(oraDi(g.uscita, fuso)) : T.timb_fuori;
+    const aggiornaOre = () => {
+      const passate = (Date.now() - caricata) / 3600000;
+      const lav = Number(g.lavorate_ora) + (g.stato === 'al_lavoro' ? passate : 0);
+      const oraPausa = Number(g.pausa_ora) + (g.stato === 'in_pausa' ? passate : 0);
+      metti(ore, T.timb_ore_oggi(hm(lav)), Number(t.previste) > 0 ? ' ' + T.timb_su_previste(hm(t.previste)) : '',
+        oraPausa > 0 ? ` · ${T.timb_pausa_oggi(hm(oraPausa))}` : '');
+    };
+    // per i collaboratori esterni nessun conto delle ore: solo se sono al lavoro, in pausa o no
+    if (t.dipendente) aggiornaOre();
+    if (t.dipendente && g.stato !== 'fuori') {
+      const timer = setInterval(() => { if (!ore.isConnected) clearInterval(timer); else aggiornaOre(); }, 30000);
+    }
+    let occupato = false;
+    const pulsanti = el('div', { class: 'timb-pulsanti' });
+    const blocca = si => pulsanti.querySelectorAll('button').forEach(b => { b.disabled = si; });
+    const premi = async azione => {
+      if (occupato) return;
+      occupato = true; blocca(true);
+      metti(msg); msg.className = 'msg';
+      try {
+        await rpc('timbra', { azione });
+        avviso(T['timb_ok_' + azione]);
+        await mostraSezione({ silenzioso: true });
+      } catch (e) {
+        occupato = false; blocca(false);
+        // la pagina era rimasta indietro (timbrato da un altro dispositivo): si ridisegna con lo stato vero
+        if (e && e.message === 'azione_non_valida') { avviso(messaggioErrore(e), true); mostraSezione({ silenzioso: true }); return; }
+        msg.textContent = messaggioErrore(e); msg.className = 'msg err';
+      }
+    };
+    const pulsante = (azione, classe) => el('button', { class: 'btn ' + (classe || ''), type: 'button', onclick: () => premi(azione) },
+      T['timb_btn_' + azione]);
+    // la fine chiede un secondo tocco: un'uscita per sbaglio la persona non la può togliere
+    const fine = () => conConferma(T.timb_btn_uscita, T.timb_conferma_uscita, () => premi('uscita'), 'neg');
+    metti(pulsanti, g.stato === 'fuori' ? pulsante('entrata', 'primary')
+      : g.stato === 'al_lavoro' ? [pulsante('pausa'), fine()] : [pulsante('ripresa', 'primary'), fine()]);
+    return el('div', { class: 'card timb-oggi' },
+      el('h2', {}, T.timb_oggi(giornoBreve(t.oggi))),
+      el('p', { class: 'timb-stato' }, pallino(null, g.stato, true), el('span', {}, statoTesto)),
+      pulsanti, t.dipendente ? ore : null, msg,
+      g.timbrature.length ? listaTimbrature(g, fuso, { togli: x => x.a_mano, dopo: () => mostraSezione({ silenzioso: true }) }) : null,
+      g.valida ? null : el('p', { class: 'msg err' }, T.timb_non_valida),
+      t.collaboratore ? el('p', { class: 'spiega' }, T.timb_solo_oggi) : null);
+  }
+
+  // le timbrature di un giorno, con «Togli» dove è permesso (il database ricontrolla)
+  function listaTimbrature(g, fuso, opz) {
+    return el('ul', { class: 'timb-lista' }, g.timbrature.map(x => el('li', {},
+      el('span', { class: 'timb-ora' }, oraDi(x.quando, fuso)),
+      el('span', {}, T['timb_az_' + x.azione]),
+      x.a_mano ? el('span', { class: 'sotto' }, T.timb_a_mano + (x.nota ? ': ' + x.nota : '')) : null,
+      opz.togli && opz.togli(x) ? conConferma(T.togli, T.conferma_togli_breve, async () => {
+        try { await rpc('timbratura_togli', { tid: x.id }); avviso(T.timb_tolta); await opz.dopo(); } catch (e) { errore(e); }
+      }) : null)));
+  }
+
+  // una timbratura dimenticata: giorno, ora, cosa; la persona scrive anche il perché
+  function moduloTimbratura(opz) {
+    const giorno = el('select', {}, opz.giorni.map(g => el('option', { value: g, selected: g === opz.giorno }, giornoBreve(g))));
+    const ora = el('input', { type: 'time', required: true });
+    const azione = el('select', {}, AZIONI_TIMB.map(a => el('option', { value: a }, T['timb_az_' + a])));
+    const nota = el('input', { type: 'text', maxlength: '300', required: !!opz.notaObbligatoria });
+    const msg = el('p', { class: 'msg', role: 'status' });
+    // se al giorno manca la fine del lavoro si propone «Fine»
+    const proponi = () => { azione.value = (opz.manca || []).includes(giorno.value) ? 'uscita' : 'entrata'; };
+    giorno.addEventListener('change', proponi);
+    proponi();
+    return el('form', { class: 'modulo-dentro', onsubmit: async e => {
+      e.preventDefault();
+      if (opz.notaObbligatoria && !nota.value.trim()) { msg.textContent = T.err_nota_obbligatoria; msg.className = 'msg err'; return; }
+      lavori++;
+      try {
+        await rpc('timbratura_aggiungi', { pid: opz.pid, giorno: giorno.value, ora: ora.value, azione: azione.value,
+          nota: nota.value.trim() || null });
+        lavori--;
+        avviso(T.timb_aggiunta);
+        await opz.dopo(giorno.value);
+      } catch (x) { lavori--; msg.textContent = messaggioErrore(x); msg.className = 'msg err'; }
+    } },
+      el('div', { class: 'modulo' },
+        opz.giorni.length > 1 ? campo(T.reg_giorno, giorno) : null,
+        campo(T.timb_ora, ora), campo(T.timb_azione, azione),
+        campo(opz.notaObbligatoria ? T.timb_perche : T.nota, nota, null, 'largo')),
+      el('div', { class: 'azioni-modulo' }, el('button', { class: 'btn', type: 'submit' }, T.timb_aggiungi), msg));
+  }
+
+  function cardDimenticata(t) {
+    const giorni = [];
+    if (t.dipendente) {
+      for (let i = 0; i <= 7; i++) { const g = piuGiorni(t.oggi, -i); if (!t.dal || g >= t.dal) giorni.push(g); }
+    } else giorni.push(t.oggi);
+    if (!giorni.includes(timbGiorno)) timbGiorno = null;
+    const aperta = timbDimAperta || t.da_sistemare.length > 0;
+    return el('details', { class: 'card', open: aperta || null, ontoggle: e => { timbDimAperta = e.currentTarget.open; } },
+      el('summary', {}, T.timb_dimenticata),
+      el('p', { class: 'spiega' }, t.dipendente ? T.timb_dimenticata_spiega : T.timb_dimenticata_spiega_coll),
+      moduloTimbratura({ pid: profilo.persona.id, giorni, giorno: timbGiorno || t.da_sistemare[0] || t.oggi, notaObbligatoria: true, manca: t.da_sistemare,
+        dopo: g => { timbGiorno = g; timbDimAperta = true; return mostraSezione({ silenzioso: true }); } }));
+  }
+
+  // il mese di un dipendente che timbra: lo vedono la persona (Timbratura) e l'ufficio o il consulente (Presenze).
+  // opz: titolo, strumenti, giorno (aperto), dopo(giorno) dopo una modifica, chiudi
+  function cardMeseTimb(m, opz) {
+    const fuso = fusoDi(m.societa);
+    const corregge = !!m.puoi_correggere;
+    const tot = m.totali;
+    const dettaglio = el('div', { class: 'timb-dettaglio' });
+    let scelto = null;
+    const righe = m.giorni.map(d => {
+      const g = d.giornata;
+      const diff = Number(d.in_piu) - Number(d.in_meno);
+      const lavorate = d.futuro ? '' : d.oggi ? (g && g.timbrature.length ? hm(g.lavorate_ora) : '')
+        : d.fonte === 'previste' ? '–' : el('strong', {}, hm(d.lavorate));
+      const st = d.straordinario;
+      const tr = el('tr', { class: d.futuro ? 'futuro' : null },
+        el('td', {}, giornoBreve(d.giorno),
+          d.festivo ? el('span', { class: 'sotto' }, d.festivo) : null,
+          (d.assenze || []).length ? el('span', { class: 'sotto' }, d.assenze.map(a => `${nomeTipo(null, a.tipo)} ${hm(a.ore)}`).join(', ')) : null),
+        el('td', { class: 'num' }, hm(d.previste)),
+        el('td', {}, g && g.timbrature.length ? el('span', { class: 'timb-intervalli' }, intervalliDi(g, fuso))
+          : el('span', { class: 'sotto' }, d.futuro || d.oggi ? '' : d.fonte === 'registro' ? T.timb_da_registro : Number(d.previste) > 0 ? T.timb_senza : ''),
+          g && g.uscita_mancante ? el('span', { class: 'sotto attenzione' }, T.timb_manca_uscita) : null),
+        el('td', { class: 'num' }, lavorate),
+        el('td', { class: 'num ' + (diff > 0 ? 'piu' : diff < 0 ? 'meno' : '') }, d.timbratura && diff ? (diff > 0 ? '+' : '') + hm(diff) : ''),
+        el('td', {}, st ? el('span', {}, hm(st.ore), ' ', stato(st.stato)) : null,
+          Number(d.non_autorizzate) > 0 ? el('span', { class: 'sotto attenzione' }, T.timb_non_autorizzate(hm(d.non_autorizzate))) : null),
+        el('td', { class: 'azioni' }, !d.futuro && (g || corregge) ? el('button', { class: 'btn piccolo', type: 'button',
+          'aria-expanded': 'false', onclick: e => apri(d, e.currentTarget) }, T.timb_dettaglio) : null));
+      return tr;
+    });
+    function apri(d, bottone) {
+      box.querySelectorAll('[aria-expanded="true"]').forEach(b => b.setAttribute('aria-expanded', 'false'));
+      box.querySelectorAll('tr.scelta').forEach(r => r.classList.remove('scelta'));
+      if (scelto === d.giorno) { scelto = null; metti(dettaglio); if (opz.scelto) opz.scelto(null); return; }
+      scelto = d.giorno;
+      if (opz.scelto) opz.scelto(d.giorno);
+      bottone.setAttribute('aria-expanded', 'true');
+      bottone.closest('tr').classList.add('scelta');
+      const g = d.giornata;
+      const limite = piuGiorni(m.oggi, -7);
+      const parti = [el('h3', {}, giornoBreve(d.giorno))];
+      if (g && g.timbrature.length) {
+        parti.push(listaTimbrature(g, fuso, {
+          togli: x => corregge || (m.mia && x.a_mano && d.giorno >= limite),
+          dopo: () => opz.dopo(d.giorno) }));
+        parti.push(el('p', { class: 'sotto' }, T.timb_riepilogo_giorno(hm(g.lavorate), hm(g.pausa))));
+      } else parti.push(el('p', { class: 'sotto' }, T.timb_nessuna));
+      if (corregge) {
+        parti.push(el('h4', {}, T.timb_aggiungi_ufficio),
+          moduloTimbratura({ pid: m.persona_id, giorni: [d.giorno], giorno: d.giorno, manca: g && g.uscita_mancante ? [d.giorno] : [], dopo: () => opz.dopo(d.giorno) }));
+        parti.push(moduloAutorizza(m, d, () => opz.dopo(d.giorno)));
+      } else if (m.mia && d.giorno >= limite) parti.push(el('p', { class: 'sotto' }, T.timb_correggi_sopra));
+      metti(dettaglio, el('div', { class: 'cal-dettaglio' }, parti));
+    }
+    const voci = [
+      [T.timb_tot_lavorate, tot.lavorate, ''],
+      [T.timb_tot_straordinari, tot.straordinari, ''],
+      [T.timb_tot_non_aut, tot.straordinari_non_autorizzati, Number(tot.straordinari_non_autorizzati) > 0 ? 'attenzione' : ''],
+      [T.timb_tot_in_meno, tot.ore_in_meno, ''],
+      [T.timb_tot_recuperare, tot.da_recuperare, Number(tot.da_recuperare) > 0 ? 'attenzione' : ''],
+      [T.timb_tot_mancanti, tot.ore_mancanti, Number(tot.ore_mancanti) > 0 ? 'attenzione' : ''],
+    ];
+    const box = el('div', { class: 'card' },
+      el('div', { class: 'registro-testa' }, el('h2', {}, opz.titolo),
+        el('div', { class: 'strumenti' }, opz.strumenti || null,
+          opz.chiudi ? el('button', { class: 'btn piccolo', type: 'button', onclick: opz.chiudi }, T.chiudi) : null)),
+      m.attiva ? null : el('p', { class: 'spiega' }, T.timb_spenta_mese),
+      el('div', { class: 'timb-totali' }, voci.map(([t, v, c]) => el('div', { class: c || null }, el('span', {}, t), el('strong', {}, hm(v))))),
+      el('p', { class: 'spiega' }, T.timb_recupero_spiega(Number(tot.giorni_timbrature) || 0)),
+      tabella([T.reg_giorno, { t: T.reg_previste, c: 'num' }, T.timb_col_timbrature, { t: T.reg_lavorate, c: 'num' },
+        { t: T.timb_col_diff, c: 'num' }, T.timb_col_straordinario, ''], righe, T.nessuno),
+      dettaglio);
+    if (opz.giorno) {
+      const d = m.giorni.find(x => x.giorno === opz.giorno);
+      const b = d && righe[m.giorni.indexOf(d)].querySelector('td.azioni button');
+      if (b) apri(d, b);
+    }
+    return box;
+  }
+
+  // l'ufficio autorizza dopo le ore in più di un giorno (o cambia quelle chieste prima); si annulla un'autorizzazione
+  function moduloAutorizza(m, d, dopo) {
+    const st = d.straordinario;
+    const msg = el('p', { class: 'msg', role: 'status' });
+    // si propone il quarto d'ora pieno sotto le ore davvero in più (1:08 → 1:00)
+    const proposte = st ? Number(st.ore) : Math.max(0.25, Math.floor(Number(d.in_piu) * 4 + 1e-6) / 4);
+    const ore = el('input', { type: 'number', min: '0.25', max: '12', step: '0.25', value: String(proposte), required: true });
+    const nota = el('input', { type: 'text', maxlength: '300' });
+    const form = el('form', { class: 'modulo-dentro', onsubmit: async e => {
+      e.preventDefault();
+      lavori++;
+      try {
+        await rpc('straordinario_registra', { pid: m.persona_id, giorno: d.giorno, ore: Number(ore.value), nota: nota.value.trim() || null });
+        lavori--; avviso(T.timb_autorizzato); await contaDaDecidere(); await dopo();
+      } catch (x) { lavori--; msg.textContent = messaggioErrore(x); msg.className = 'msg err'; }
+    } },
+      el('div', { class: 'modulo' }, campo(T.timb_ore_straordinario, ore), campo(T.nota, nota, null, 'largo')),
+      el('div', { class: 'azioni-modulo' },
+        el('button', { class: 'btn pos', type: 'submit' }, st && st.stato === 'richiesta' ? T.timb_approva_chiesto : st ? T.timb_cambia_autorizzate : T.timb_autorizza),
+        st ? conConferma(st.stato === 'richiesta' ? T.rifiuta : T.timb_annulla_autorizzazione, T.conferma_togli_breve, async () => {
+          try {
+            if (st.stato === 'richiesta') await rpc('straordinario_decidi', { sid: st.id, approva: false, nota: nota.value.trim() || null });
+            else await rpc('straordinario_annulla', { sid: st.id });
+            avviso(T.salvato); await contaDaDecidere(); await dopo();
+          } catch (x) { msg.textContent = messaggioErrore(x); msg.className = 'msg err'; }
+        }, 'neg') : null, msg));
+    return el('div', {}, el('h4', {}, T.timb_straordinario_giorno),
+      el('p', { class: 'sotto' }, st ? T.timb_straordinario_stato(hm(st.ore), T['stato_' + st.stato], st.nota || '')
+        : Number(d.in_piu) > 0 ? T.timb_in_piu(hm(d.in_piu)) : T.timb_nessun_piu), form);
+  }
+
+  // straordinari: la persona li chiede prima (da oggi a 60 giorni), li vede decisi, annulla quelli non ancora passati
+  function cardStraordinari(t) {
+    const giorno = el('input', { type: 'date', min: t.oggi, max: piuGiorni(t.oggi, 60), required: true });
+    const ore = el('input', { type: 'number', min: '0.25', max: '12', step: '0.25', required: true });
+    const nota = el('input', { type: 'text', maxlength: '300' });
+    const msg = el('p', { class: 'msg', role: 'status' });
+    const form = el('form', { class: 'modulo-dentro', onsubmit: async e => {
+      e.preventDefault();
+      lavori++;
+      try {
+        await rpc('straordinario_chiedi', { giorno: giorno.value, ore: Number(ore.value), nota: nota.value.trim() || null });
+        lavori--; avviso(T.timb_straordinario_chiesto); await mostraSezione({ silenzioso: true });
+      } catch (x) { lavori--; msg.textContent = messaggioErrore(x); msg.className = 'msg err'; }
+    } },
+      el('div', { class: 'modulo' }, campo(T.reg_giorno, giorno), campo(T.timb_ore_straordinario, ore), campo(T.nota, nota, null, 'largo')),
+      el('div', { class: 'azioni-modulo' }, el('button', { class: 'btn', type: 'submit' }, T.timb_chiedi), msg));
+    const righe = t.straordinari.map(s => el('tr', {},
+      el('td', {}, giornoBreve(s.giorno)), el('td', { class: 'num' }, hm(s.ore)),
+      el('td', {}, stato(s.stato)),
+      el('td', {}, s.nota || '', s.nota_ufficio ? el('span', { class: 'sotto' }, s.nota_ufficio) : null),
+      el('td', { class: 'azioni' }, s.puoi_annullare ? conConferma(T.annulla, T.conferma_annulla_breve, async () => {
+        try { await rpc('straordinario_annulla', { sid: s.id }); avviso(T.salvato); await mostraSezione({ silenzioso: true }); } catch (e) { errore(e); }
+      }) : null)));
+    return el('div', { class: 'card' }, el('h2', {}, T.timb_straordinari),
+      el('p', { class: 'spiega' }, T.timb_straordinari_spiega), form,
+      tabella([T.reg_giorno, { t: T.ore_n, c: 'num' }, T.stato, T.nota_ufficio, ''], righe, T.timb_nessuno_straordinario));
+  }
+
+  // scheda della persona: accendere e spegnere la timbratura (ufficio personale). Per un collaboratore esterno prima
+  // l'avviso legale e una spunta esplicita (chiesto da Franco)
+  function cardTimbraturaScheda(p, modifica) {
+    const box = el('div', { class: 'card' });
+    const disegna = () => {
+      const msg = el('p', { class: 'msg', role: 'status' });
+      const imposta = async (attiva, conferma) => {
+        try {
+          const r = await rpc('timbratura_imposta', { pid: p.id, attiva, conferma_collaboratore: !!conferma });
+          p.timbratura_dal = attiva ? r.dal : null;
+          avviso(T.salvato);
+          if (profilo.persona && profilo.persona.id === p.id) { profilo.persona.timbratura = !!r.attiva; disegnaTestata(); }
+          rpc('persone_elenco').then(x => { elencoPersone = x; }).catch(() => {});
+          disegna();
+        } catch (e) { msg.textContent = messaggioErrore(e); msg.className = 'msg err'; }
+      };
+      const attiva = !!p.timbratura_dal;
+      let azioni = null;
+      if (modifica && attiva) {
+        azioni = el('div', { class: 'azioni-modulo' }, conConferma(T.timb_disattiva,
+          p.collaboratore ? T.timb_disattiva_conferma_coll : T.timb_disattiva_conferma, () => imposta(false)), msg);
+      } else if (modifica && !p.collaboratore) {
+        azioni = el('div', { class: 'azioni-modulo' }, el('button', { class: 'btn', type: 'button',
+          onclick: e => { e.currentTarget.disabled = true; imposta(true); } }, T.timb_attiva), msg);
+      } else if (modifica) {
+        const spunta = el('input', { type: 'checkbox' });
+        const conferma = el('button', { class: 'btn', type: 'button', disabled: true, onclick: () => imposta(true, true) }, T.timb_attiva_conferma);
+        spunta.addEventListener('change', () => { conferma.disabled = !spunta.checked; });
+        const avvisoLegale = el('div', { class: 'avviso-legale', role: 'alert', hidden: true },
+          el('strong', {}, T.timb_coll_titolo), el('p', {}, T.timb_coll_avviso),
+          el('label', { class: 'campo spunta' }, spunta, T.timb_coll_spunta),
+          el('div', { class: 'azioni-modulo' }, conferma, el('button', { class: 'btn piccolo', type: 'button',
+            onclick: () => { avvisoLegale.hidden = true; apri.hidden = false; spunta.checked = false; conferma.disabled = true; } }, T.annulla), msg));
+        const apri = el('button', { class: 'btn', type: 'button',
+          onclick: () => { avvisoLegale.hidden = false; apri.hidden = true; } }, T.timb_attiva);
+        azioni = [el('div', { class: 'azioni-modulo' }, apri), avvisoLegale];
+      }
+      metti(box, el('h3', {}, T.timb_scheda_titolo),
+        el('p', {}, attiva ? el('span', { class: 'stato approvata' }, T.timb_attiva_dal(data(p.timbratura_dal)))
+          : el('span', { class: 'stato annullata' }, T.timb_non_attiva)),
+        el('p', { class: 'spiega' }, p.collaboratore ? T.timb_scheda_spiega_coll : T.timb_scheda_spiega),
+        azioni);
+    };
+    disegna();
+    return box;
+  }
+
+  // Gestione → Richieste: gli straordinari chiesti prima, da decidere (e, con «Tutte», quelli degli ultimi due mesi)
+  async function cardStraordinariUfficio() {
+    const lista = await rpc('straordinari_elenco', { solo_stato: filtroRichieste || null });
+    if (!lista.length) return null;
+    const righe = lista.map(s => {
+      const nota = el('input', { type: 'text', maxlength: '300', placeholder: T.motivo_rifiuto, 'aria-label': T.motivo_rifiuto });
+      const decidiS = async approva => {
+        try {
+          await rpc('straordinario_decidi', { sid: s.id, approva, nota: nota.value.trim() || null });
+          avviso(T.decisa(T['stato_' + (approva ? 'approvata' : 'rifiutata')]));
+          await contaDaDecidere(); mostraSezione();
+        } catch (e) { errore(e); }
+      };
+      return el('tr', {},
+        el('td', {}, s.persona, el('span', { class: 'sotto' }, nomeSocieta(s.societa))),
+        el('td', {}, giornoBreve(s.giorno), el('span', { class: 'sotto' }, s.chiesto_prima ? T.timb_chiesto_il(data(s.creato_il)) : T.timb_dall_ufficio)),
+        el('td', { class: 'num' }, hm(s.ore)),
+        el('td', {}, stato(s.stato)),
+        el('td', {}, s.nota || '', s.nota_ufficio ? el('span', { class: 'sotto' }, s.nota_ufficio) : null),
+        el('td', { class: 'azioni' }, s.puoi_decidere ? [nota,
+          el('button', { class: 'btn piccolo pos', type: 'button', onclick: () => decidiS(true) }, T.approva),
+          el('button', { class: 'btn piccolo neg', type: 'button', onclick: () => decidiS(false) }, T.rifiuta)] : null));
+    });
+    return el('div', { class: 'card' }, el('h2', {}, T.timb_straordinari_ufficio),
+      el('p', { class: 'spiega' }, T.timb_straordinari_ufficio_spiega),
+      tabella([T.persona, T.reg_giorno, { t: T.ore_n, c: 'num' }, T.stato, T.nota, ''], righe));
+  }
+
+  // Gestione → Presenze: chi timbra nella società e il conto del mese; si apre il mese di una persona
+  let timbAperto = null;   // { soc, pid, giorno }
+  async function pannelloTimbrature() {
+    const elenco = await rpc('timbrature_elenco', { soc: socPresenze, mese: mesePresenze });
+    if (!elenco.length) return null;
+    const sotto = el('div', {});
+    const apri = async (p, giorno) => {
+      timbAperto = { soc: socPresenze, pid: p.persona_id, giorno: giorno || null };
+      try {
+        const m = await rpc('timbrature_mese', { pid: p.persona_id, mese: mesePresenze });
+        metti(sotto, cardMeseTimb(m, { titolo: `${T.timb_mese} · ${p.cognome} ${p.nome}`, giorno,
+          scelto: g => { if (timbAperto) timbAperto.giorno = g; },
+          dopo: g => { if (timbAperto) timbAperto.giorno = g; return mostraSezione({ silenzioso: true }); },
+          chiudi: () => { timbAperto = null; metti(sotto); } }));
+        if (!giorno && sotto.isConnected) sotto.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      } catch (e) { errore(e); }
+    };
+    const righe = elenco.map(p => {
+      const t = p.totali;
+      return el('tr', {},
+        el('td', {}, el('strong', {}, `${p.cognome} ${p.nome}`),
+          el('span', { class: 'sotto' }, p.attiva ? T.timb_attiva_dal(data(p.dal)) : T.timb_non_attiva),
+          Number(p.da_sistemare) ? el('span', { class: 'stato rifiutata' }, T.timb_giorni_da_sistemare(Number(p.da_sistemare))) : null,
+          Number(p.straordinari_in_attesa) ? el('span', { class: 'stato richiesta' }, T.timb_in_attesa(Number(p.straordinari_in_attesa))) : null),
+        el('td', { class: 'num' }, num(t.giorni_timbrature)),
+        el('td', { class: 'num' }, hm(t.lavorate)),
+        el('td', { class: 'num' }, hm(t.straordinari)),
+        el('td', { class: 'num' + (Number(t.straordinari_non_autorizzati) > 0 ? ' attenzione' : '') }, hm(t.straordinari_non_autorizzati)),
+        el('td', { class: 'num' }, hm(t.da_recuperare)),
+        el('td', { class: 'num' }, hm(t.ore_mancanti)),
+        el('td', { class: 'azioni' }, el('button', { class: 'btn piccolo', type: 'button', onclick: () => apri(p) }, T.reg_apri)));
+    });
+    const out = [el('div', { class: 'card' }, el('h2', {}, T.timb_presenze_titolo), el('p', { class: 'spiega' }, T.timb_presenze_spiega),
+      tabella([T.persona, { t: T.timb_col_giorni, c: 'num' }, { t: T.reg_lavorate, c: 'num' }, { t: T.timb_tot_straordinari, c: 'num' },
+        { t: T.timb_tot_non_aut, c: 'num' }, { t: T.timb_tot_recuperare, c: 'num' }, { t: T.timb_tot_mancanti, c: 'num' }, ''], righe)), sotto];
+    if (timbAperto && timbAperto.soc === socPresenze) {
+      const p = elenco.find(x => x.persona_id === timbAperto.pid);
+      if (p) await apri(p, timbAperto.giorno); else timbAperto = null;
+    }
+    return out;
+  }
+
   // ========================================================= richieste
   let filtroRichieste = 'richiesta';
   async function vistaRichieste(main) {
-    const r = await rpc('richieste_elenco', { solo_stato: filtroRichieste || null });
+    const [r, straord] = await Promise.all([rpc('richieste_elenco', { solo_stato: filtroRichieste || null }), cardStraordinariUfficio()]);
     const leggiSolo = !gestore();
     const righe = [];
     for (const q of r) {
@@ -841,6 +1258,7 @@
       el('div', { class: 'card' }, tabella([T.persona, T.tipo, T.periodo, { t: T.quanto, c: 'num' },
         { t: T.saldo_dopo, c: 'num' }, T.stato, T.nota_ufficio, ''], righe,
         filtroRichieste ? T.nessuna_da_decidere : T.nessuno)),
+      straord,
       gestore() ? riquadroRegistra() : null);
   }
 
@@ -926,6 +1344,7 @@
   // Sotto ogni società quante persone mancano ogni giorno e, con tutte le società, il totale. I giorni non lavorativi
   // della persona (fine settimana, part-time) e le festività della sua società sono segnati e non contano, come nel
   // prospetto presenze. Una sola lettura per mese; società e «in attesa» ridisegnano senza rileggere.
+  let timerSemafori = null;   // il semaforo si rilegge ogni 30 secondi finché il calendario è aperto
   const calStato = {
     gestione: { soc: '', mese: null, attesa: true, scelta: null },
     colleghi: { soc: '', mese: null, attesa: true, scelta: null },
@@ -947,8 +1366,12 @@
     if (!colleghi && !ammesse.length) { metti(main, el('p', { class: 'vuoto' }, T.nessuno)); return; }
     if (!st.mese || (colleghi && st.mese < meseCorrente())) st.mese = meseCorrente();
     const inizio = st.mese, fine = piuGiorni(piuMesi(st.mese, 1), -1);
-    const d = colleghi ? adattaColleghi(await rpc('calendario_colleghi', { inizio, fine }))
-      : await rpc('calendario_assenze', { inizio, fine });
+    // il semaforo di chi timbra (migrazione 35): lo leggono i dipendenti e l'ufficio personale; per gli altri non c'è
+    const [d, sem] = await Promise.all([
+      colleghi ? rpc('calendario_colleghi', { inizio, fine }).then(adattaColleghi) : rpc('calendario_assenze', { inizio, fine }),
+      rpc('semafori').catch(() => [])]);
+    const semDi = {};
+    for (const x of sem) semDi[x.id] = x.stato;
     // società tra cui scegliere: in Gestione quelle di cui si è ufficio o consulente, per i colleghi quelle delle persone
     const scelte = colleghi ? societa.filter(s => d.persone.some(p => p.societa === s.id)) : ammesse;
     if (st.soc && !scelte.some(s => s.id === st.soc)) st.soc = '';
@@ -1018,7 +1441,8 @@
         for (const p of persone) {
           const celle = giorni.map(g => cella(p, g, perPersona[p.id] || []));
           righe.push(el('tr', { class: p.io ? 'io' : null },
-            el('th', { class: 'nome', scope: 'row', title: `${p.cognome} ${p.nome}` }, `${p.cognome} ${p.nome}`),
+            el('th', { class: 'nome', scope: 'row', title: `${p.cognome} ${p.nome}` },
+              semDi[p.id] ? pallino(p.id, semDi[p.id]) : null, `${p.cognome} ${p.nome}`),
             celle.map((c, i) => {
               const g = giorni[i];
               const cl = ['g', c.cl, dow(g) === 0 ? 'lun' : '', g === oggiS ? 'oggi' : ''];
@@ -1056,7 +1480,10 @@
       // ridisegnando (società, «in attesa») la griglia resta dov'era; la prima volta, su uno schermo stretto, si parte da oggi
       const prima = griglia.querySelector('.cal-box');
       const scorri = prima ? prima.scrollLeft : null;
+      const collab = sem.filter(x => x.collaboratore && (!st.soc || x.societa === st.soc) && (colleghi || scelte.some(y => y.id === x.societa)));
       metti(griglia,
+        collab.length ? el('div', { class: 'sem-collab' }, el('span', { class: 'sotto' }, T.sem_collaboratori),
+          collab.map(x => el('span', { class: 'sem-chip' }, pallino(x.id, x.stato), `${x.cognome} ${x.nome}`))) : null,
         inAttesa ? el('p', { class: 'cal-avviso' }, T.cal_in_attesa(inAttesa), ' ',
           el('button', { class: 'btn piccolo', type: 'button',
             onclick: () => { filtroRichieste = 'richiesta'; location.hash = 'richieste'; } }, T.cal_vai_richieste)) : null,
@@ -1072,7 +1499,8 @@
           el('span', {}, el('i', { class: 'cal-segno festa', 'aria-hidden': 'true' }), T.cal_leg_festa),
           el('span', {}, el('i', { class: 'cal-segno riposo', 'aria-hidden': 'true' }), T.cal_riposo),
           el('span', {}, el('span', {}, '½'), colleghi ? T.col_leg_parziale : T.cal_leg_mezza),
-          colleghi ? null : el('span', {}, el('span', {}, '2h'), T.cal_leg_ore)));
+          colleghi ? null : el('span', {}, el('span', {}, '2h'), T.cal_leg_ore),
+          sem.length ? ['al_lavoro', 'in_pausa', 'fuori'].map(x => el('span', {}, pallino(null, x), T[SEM[x]])) : null));
       const box = griglia.querySelector('.cal-box');
       const colOggi = box && box.querySelector('thead th.oggi');
       if (box && scorri != null) box.scrollLeft = scorri;
@@ -1111,6 +1539,19 @@
     if (!lista.length) st.scelta = null;
     disegna();
     if (lista.length) mostraDettaglio(scelta, st.scelta.g, lista);
+    clearInterval(timerSemafori);
+    if (sem.length) timerSemafori = setInterval(async () => {
+      if (!griglia.isConnected) { clearInterval(timerSemafori); return; }
+      if (document.visibilityState !== 'visible') return;
+      let nuovi;
+      try { nuovi = await rpc('semafori'); } catch (e) { return; }
+      for (const x of nuovi) semDi[x.id] = x.stato;
+      for (const x of sem) if (!nuovi.some(y => y.id === x.id)) semDi[x.id] = 'fuori';
+      griglia.querySelectorAll('.semaforo[data-pid]').forEach(i => {
+        const s = semDi[i.dataset.pid] || 'fuori';
+        i.className = 'semaforo s-' + s; i.title = T[SEM[s]]; i.setAttribute('aria-label', T[SEM[s]]);
+      });
+    }, 30000);
   }
 
   // ============================================== collaboratori esterni
@@ -1396,6 +1837,8 @@
           } finally { ev.target.disabled = false; }
         } }, T.invita), esitoInvito) : null));
 
+    // --- timbratura da remoto (migrazione 35)
+    if (p.dipendente || p.collaboratore) corpo.append(cardTimbraturaScheda(p, modifica));
     // --- saldi (solo dipendenti) oppure indisponibilità comunicate (collaboratori esterni)
     if (p.dipendente) {
       const boxSaldi = el('div', { class: 'card' }, el('h3', {}, T.saldi), el('p', { class: 'carica' }, T.carico));
@@ -1864,6 +2307,11 @@
     const colonne = [['ore_contratto', 'ore_contratto'], ['ore_festivita', 'festivita'], ['ore_ferie', 'ferie'],
       ['ore_permessi', 'permessi'], ['ore_malattia', 'malattia'], ['ore_congedi', 'congedi'], ['ore_altre', 'altre'],
       ['ore_lavorate', 'lavorate']];
+    // con le timbrature (migrazione 35) le ore lavorate sono quelle timbrate; in più straordinari autorizzati,
+    // da recuperare e mancanti, solo se qualcuno nel mese ha timbrato
+    if (pr.righe.some(r => Number(r.giorni_timbrature) > 0)) {
+      colonne.push(['ore_straordinari', 'straordinari'], ['ore_da_recuperare', 'da_recuperare'], ['ore_mancanti', 'ore_mancanti']);
+    }
     const righe = pr.righe.map(r => el('tr', {},
       el('td', {}, el('strong', {}, `${r.cognome} ${r.nome}`), el('span', { class: 'sotto' }, identificativo(r)),
         Number(r.in_attesa) ? el('span', { class: 'stato richiesta' }, T.in_attesa(Number(r.in_attesa))) : null),
@@ -1919,6 +2367,7 @@
         if (p && p.attivo) await apri(p, regAperto.lunedi); else regAperto = null;
       }
     }
+    const pannelloTimb = await pannelloTimbrature();
     metti(main,
       el('div', { class: 'sezione-testa' },
         el('div', {}, el('h1', {}, T.sez_presenze), el('p', { class: 'spiega' }, T.presenze_spiega)),
@@ -1929,6 +2378,7 @@
           selectMese(mesePresenze, e => { mesePresenze = e.target.value; mostraSezione(); }),
           el('button', { class: 'btn', type: 'button', onclick: esporta, disabled: !pr.righe.length }, T.esporta))),
       el('div', { class: 'card' }, tabella([T.persona, ...colonne.map(([t]) => ({ t: T[t], c: 'num' })), T.dettaglio], righe)),
+      pannelloTimb,
       pannelloRegistro);
   }
   function scaricaCsv(nome, righe) {
