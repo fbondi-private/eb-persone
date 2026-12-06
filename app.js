@@ -3527,7 +3527,7 @@ tfoot td{border-top:1.5px solid #1f2328;border-bottom:0;font-weight:700}
         T.nessuna_commessa_ancora)));
   }
 
-  const filtriEstratto = { dal: '', al: '', daApprovare: false, soloRifatturabili: true, persone: true };
+  const filtriEstratto = { dal: '', al: '', daApprovare: false, bozze: false, soloRifatturabili: true, persone: true };
   async function apriCommessa(id) {
     let c;
     try { elencoCommesse = await rpc('commesse_elenco'); c = elencoCommesse.find(x => x.id === id); } catch (e) { errore(e); return; }
@@ -3572,6 +3572,7 @@ tfoot td{border-top:1.5px solid #1f2328;border-bottom:0;font-weight:700}
     const fe = filtriEstratto;
     const dal = el('input', { type: 'date', value: fe.dal }), al = el('input', { type: 'date', value: fe.al });
     const daApprovare = el('input', { type: 'checkbox', checked: fe.daApprovare });
+    const bozze = el('input', { type: 'checkbox', checked: fe.bozze });
     const soloRif = el('input', { type: 'checkbox', checked: fe.soloRifatturabili });
     const persone = el('input', { type: 'checkbox', checked: fe.persone });
     const box = el('div', {}, el('p', { class: 'carica' }, T.carico));
@@ -3587,24 +3588,28 @@ tfoot td{border-top:1.5px solid #1f2328;border-bottom:0;font-weight:700}
       return t && t.cambio ? Math.round(Number(r.importo) * Number(t.cambio) * 100) / 100 : null;
     };
     const disegna = async () => {
-      Object.assign(fe, { dal: dal.value, al: al.value, daApprovare: daApprovare.checked, soloRifatturabili: soloRif.checked, persone: persone.checked });
+      Object.assign(fe, { dal: dal.value, al: al.value, daApprovare: daApprovare.checked, bozze: bozze.checked, soloRifatturabili: soloRif.checked, persone: persone.checked });
       metti(box, el('p', { class: 'carica' }, T.carico));
+      const stati = ['approvata', 'rimborsata', ...(daApprovare.checked ? ['inviata'] : []),
+        ...(bozze.checked ? ['bozza', 'da_correggere'] : [])];
       let est;
       try {
         est = await rpc('commessa_estratto', { cid: c.id, dal: dal.value || null, al: al.value || null,
-          stati: daApprovare.checked ? ['inviata', 'approvata', 'rimborsata'] : ['approvata', 'rimborsata'],
-          solo_rifatturabili: soloRif.checked });
+          stati, solo_rifatturabili: soloRif.checked });
       } catch (e) { metti(box, el('p', { class: 'vuoto' }, T.carica_errore)); errore(e); return; }
       righe = est.righe;
-      // le spese della commessa che l'estratto non prende: note non inviate, e
-      // (se la spunta è tolta) note inviate ma non ancora approvate
-      let fuori = [];
+      // tutte le spese della commessa nel periodo (note respinte escluse), per dire
+      // quali restano fuori dall'estratto e quale spunta le fa entrare: note non
+      // inviate (bozza, da correggere), note inviate e non approvate, spese non
+      // segnate da rifatturare
+      let tutte = [];
       try {
-        fuori = (await rpc('commessa_estratto', { cid: c.id, dal: dal.value || null, al: al.value || null,
-          stati: ['bozza', 'da_correggere', 'inviata'], solo_rifatturabili: soloRif.checked })).righe;
-      } catch (e) { fuori = []; }
-      const inBozza = fuori.filter(r => r.stato !== 'inviata');
-      const daApprov = daApprovare.checked ? [] : fuori.filter(r => r.stato === 'inviata');
+        tutte = (await rpc('commessa_estratto', { cid: c.id, dal: dal.value || null, al: al.value || null,
+          stati: ['bozza', 'da_correggere', 'inviata', 'approvata', 'rimborsata'], solo_rifatturabili: false })).righe;
+      } catch (e) { tutte = []; }
+      const inBozza = bozze.checked ? [] : tutte.filter(r => r.stato === 'bozza' || r.stato === 'da_correggere');
+      const daApprov = daApprovare.checked ? [] : tutte.filter(r => r.stato === 'inviata');
+      const nonRif = soloRif.checked ? tutte.filter(r => !r.rifatturabile && stati.includes(r.stato)) : [];
       const noteBozza = [...new Set(inBozza.map(r => r.numero))].sort((a, b) => a - b).map(n => T.nota_n(n)).join(', ');
       for (const r of righe) r.in_commessa = await converti(r);
       const mancanti = righe.filter(r => r.in_commessa == null).length;
@@ -3627,6 +3632,7 @@ tfoot td{border-top:1.5px solid #1f2328;border-bottom:0;font-weight:700}
       metti(box, 
         inBozza.length ? el('p', { class: 'attenzione', role: 'note' }, T.estratto_in_bozza(inBozza.length, noteBozza)) : null,
         daApprov.length ? el('p', { class: 'attenzione', role: 'note' }, T.estratto_da_approvare(daApprov.length)) : null,
+        nonRif.length ? el('p', { class: 'attenzione', role: 'note' }, T.estratto_non_rifatturabili(nonRif.length)) : null,
         tabella(intest, tr, T.nessuna_spesa_commessa),
         righe.length ? el('p', { class: 'totale-estratto' }, `${T.totale}: `, el('strong', {}, soldi(totale, c.valuta)),
           mancanti ? el('span', { class: 'attenzione' }, ' · ' + T.righe_senza_cambio(mancanti)) : null) : null,
@@ -3634,11 +3640,12 @@ tfoot td{border-top:1.5px solid #1f2328;border-bottom:0;font-weight:700}
           el('button', { class: 'btn primary', type: 'button', disabled: !righe.length, onclick: () => stampaEstratto(c, righe, totale, persone.checked) }, T.pdf_cliente),
           el('button', { class: 'btn', type: 'button', disabled: !righe.length, onclick: () => csvEstratto(c, righe) }, T.scarica_csv)));
     };
-    [dal, al, daApprovare, soloRif, persone].forEach(x => x.addEventListener('change', disegna));
+    [dal, al, daApprovare, bozze, soloRif, persone].forEach(x => x.addEventListener('change', disegna));
     corpo.append(el('div', { class: 'card' }, el('h3', {}, T.estratto),
       el('p', { class: 'spiega', style: 'margin:2px 0 10px' }, T.estratto_spiega(c.valuta)),
       el('div', { class: 'filtri' }, campo(T.disp_dal, dal), campo(T.disp_al, al),
         el('label', { class: 'campo spunta' }, daApprovare, T.includi_da_approvare),
+        el('label', { class: 'campo spunta' }, bozze, T.includi_bozze),
         el('label', { class: 'campo spunta' }, soloRif, T.solo_rifatturabili),
         el('label', { class: 'campo spunta' }, persone, T.mostra_persone)),
       box));
