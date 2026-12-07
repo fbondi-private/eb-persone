@@ -12,6 +12,13 @@
 // Tutto nel browser: il PDF non esce dal computer prima del caricamento, e ogni dipendente riceve
 // solo le sue pagine (divise con pdf-lib).
 //
+// Eduversal Ltd (UK, chiesto da Franco il 7/12/2026): il programma paghe inglese mette due buste per pagina,
+// una sopra e una sotto. Ogni busta si riconosce da «Department» in alto a sinistra e finisce con la riga in
+// fondo (periodo fiscale, data del pagamento, codice fiscale, numero, nome, netto); il dipendente si abbina
+// dal National Insurance number. Una mezza pagina non si può dividere con pdf-lib senza portarsi dietro il
+// testo dell'altra busta (resterebbe nel file, solo nascosto): così ogni busta si ridisegna con pdf.js come
+// immagine e diventa un PDF a sé, con dentro soltanto la sua metà (ritaglia).
+//
 // Nel browser: window.Cedolini; in Node (prove in strumenti/): require('../web/cedolini.js').
 (function (radice) {
   'use strict';
@@ -86,9 +93,85 @@
     return r;
   }
 
+  // ------------------------------------------------------------ buste UK (Eduversal Ltd)
+  const NI = /^[A-CEGHJ-PR-TW-Z][A-CEGHJ-NPR-TW-Z]\d{6}[A-D]$/;
+  const DATA_UK = /^(0[1-9]|[12]\d|3[01])\/(0[1-9]|1[0-2])\/(20\d\d)$/;
+  const IMPORTO_UK = /^-?\d{1,3}(?:,?\d{3})*\.\d{2}$/;
+  // il codice fiscale inglese (tax code) sulla riga in fondo: 1257L, BR, D0, NT, 0T, K475, S1257L, C1257L, … W1/M1/X
+  const TAX_CODE = /^[SC]?(\d{1,5}[LMNT]|BR|D[0-2]|NT|0T|K\d{1,5})(W1|M1|X)?$/i;
+  const TITOLI = /^(Mr|Mrs|Miss|Ms|Mx|Dr)\.?$/i;
+  const importoUk = s => Number(String(s).replace(/,/g, ''));
+  const SOPRA = 55, SOTTO = 20;   // margini della busta: dal titolo sopra «Department», sotto la riga in fondo
+
+  // il formato della pagina: UK se ha «Department» e «Nat. Insurance No»
+  const paginaUk = pp => pp.some(w => w.s === 'Department') && pp.some(w => w.s === 'Insurance')
+    && pp.some(w => w.s === 'Nat.');
+
+  // le buste di una pagina UK: [{ ni, nome, titolo_persona, periodo, pagato_il, mese, lordo, netto, y0, y1 }]
+  function leggiPaginaUk(pezzi) {
+    const pp = parole(pezzi);
+    const dep = pp.filter(w => w.s === 'Department' && w.x < 120).sort((a, b) => a.y - b.y);
+    const out = [];
+    dep.forEach((d, k) => {
+      const lim = k + 1 < dep.length ? dep[k + 1].y - SOPRA : Infinity;
+      const dentro = pp.filter(w => w.y > d.y - 1 && w.y < lim);
+      const ni = [...new Set(dentro.filter(w => NI.test(w.s)).map(w => w.s))];
+      // la riga in fondo: la prima data a sinistra sotto il numero NI
+      const dt = dentro.filter(w => DATA_UK.test(w.s) && w.x < 200).sort((a, b) => a.y - b.y)[0];
+      const b = { ni: ni.length === 1 ? ni[0] : null, nome: '', titolo_persona: '', periodo: null, pagato_il: null,
+        mese: null, lordo: null, netto: null, y0: Math.max(0, d.y - SOPRA), y1: lim };
+      if (dt) {
+        b.y1 = Math.min(lim - 1, dt.y + SOTTO);
+        const riga = dentro.filter(w => Math.abs(w.y - dt.y) < 3).sort((a, z) => a.x - z.x);
+        const [, gg, mm, aa] = dt.s.match(DATA_UK);
+        b.pagato_il = `${aa}-${mm}-${gg}`;
+        const per = riga.find(w => w.x < dt.x && /^\d{1,2}$/.test(w.s));
+        b.periodo = per ? Number(per.s) : null;
+        const soldi = riga.filter(w => w.x > dt.x && IMPORTO_UK.test(w.s));
+        if (soldi.length) b.netto = importoUk(soldi[soldi.length - 1].s);
+        // il nome: le parole con lettere dopo la data, tranne il tax code e il netto
+        const nome = riga.filter(w => w.x > dt.x && /[A-Za-z]/.test(w.s) && !TAX_CODE.test(w.s));
+        const tit = nome.length && TITOLI.test(nome[0].s) ? nome.shift() : null;
+        b.titolo_persona = tit ? tit.s : '';
+        b.nome = nome.map(w => w.s).join(' ');
+        // il mese: dal periodo fiscale (1 = aprile … 12 = marzo), l'anno dalla data del pagamento
+        let m = Number(mm), a = Number(aa);
+        if (b.periodo >= 1 && b.periodo <= 12) {
+          const mf = ((b.periodo + 2) % 12) + 1;
+          if (mf - m > 6) a -= 1; else if (m - mf > 6) a += 1;
+          m = mf;
+        }
+        b.mese = `${a}-${String(m).padStart(2, '0')}`;
+      }
+      // il lordo del periodo: «Total Gross Pay» senza «TD» (quello è il totale dall'inizio dell'anno fiscale)
+      const tg = dentro.filter(w => w.s === 'Total').find(t => {
+        const r = dentro.filter(w => Math.abs(w.y - t.y) < 3 && w.x > t.x && w.x < t.x + 90).map(w => w.s);
+        return r[0] === 'Gross' && r[1] === 'Pay' && !r.includes('TD');
+      });
+      if (tg) {
+        const v = dentro.filter(w => Math.abs(w.y - tg.y) < 3 && w.x > tg.x + 60 && IMPORTO_UK.test(w.s)).sort((a, z) => z.x - a.x)[0];
+        if (v) b.lordo = importoUk(v.s);
+      }
+      out.push(b);
+    });
+    return out;
+  }
+
   // Le buste del file: pagine di fila con lo stesso codice fiscale. Mese, ferie e permessi dalla
-  // pagina che li ha (di solito l'ultima della busta).
+  // pagina che li ha (di solito l'ultima della busta). Le pagine nel formato UK danno una busta per
+  // metà pagina, con la zona da ritagliare (zona: { pagina, y0, y1, n }).
   function buste(pagine) {
+    if (pagine.some(p => paginaUk(parole(p)))) {
+      const out = [];
+      pagine.forEach((p, i) => {
+        if (!paginaUk(parole(p))) return;
+        leggiPaginaUk(p).forEach((b, k) => out.push({ formato: 'uk', cf: null, ni: b.ni, pagine: [i],
+          zona: { pagina: i, y0: b.y0, y1: b.y1, n: k + 1 }, nome: b.nome, titolo_persona: b.titolo_persona,
+          mese: b.mese, periodo: b.periodo, pagato_il: b.pagato_il, lordo: b.lordo, netto: b.netto,
+          aggiuntiva: null, ferie: null, rol: null }));
+      });
+      return out;
+    }
     const lette = pagine.map(leggiPagina);
     const out = [];
     lette.forEach((p, i) => {
@@ -137,7 +220,33 @@
     return nuovo.save({ useObjectStreams: true });
   }
 
-  const api = { leggiPagina, buste, meseDaNome, testo, dividi, parole, numero };
+  // una busta UK come PDF a sé: la sua zona della pagina ridisegnata da pdf.js (doc) come immagine PNG,
+  // in alto su una pagina della stessa larghezza. Nel file non c'è altro: né testo né l'altra busta.
+  async function ritaglia(PDFLib, doc, zona, scala = 3) {
+    const pg = await doc.getPage(zona.pagina + 1);
+    try {
+      const base = pg.getViewport({ scale: 1 });
+      const y0 = Math.max(0, zona.y0), y1 = Math.min(base.height, zona.y1);
+      if (!(y1 - y0 > 20)) throw new Error('zona');
+      const vp = pg.getViewport({ scale: scala, offsetY: -y0 * scala });
+      const cv = document.createElement('canvas');
+      cv.width = Math.ceil(base.width * scala); cv.height = Math.ceil((y1 - y0) * scala);
+      const ctx = cv.getContext('2d');
+      ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cv.width, cv.height);
+      await pg.render({ canvasContext: ctx, viewport: vp, intent: 'print' }).promise;
+      const png = await new Promise((ok, ko) => cv.toBlob(b => (b ? ok(b) : ko(new Error('png'))), 'image/png'));
+      cv.width = cv.height = 0;
+      const nuovo = await PDFLib.PDFDocument.create();
+      const img = await nuovo.embedPng(new Uint8Array(await png.arrayBuffer()));
+      const alta = y1 - y0, pagina = nuovo.addPage([base.width, Math.max(base.height, alta + 72)]);
+      pagina.drawImage(img, { x: 0, y: pagina.getHeight() - alta - 36, width: base.width, height: alta });
+      nuovo.setProducer('Eventboost HR');
+      nuovo.setCreator('Eventboost HR');
+      return nuovo.save({ useObjectStreams: true });
+    } finally { pg.cleanup(); }
+  }
+
+  const api = { leggiPagina, leggiPaginaUk, buste, meseDaNome, testo, dividi, ritaglia, parole, numero };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else radice.Cedolini = api;
 })(typeof window !== 'undefined' ? window : globalThis);

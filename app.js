@@ -2943,7 +2943,9 @@
       el('div', { class: 'card guida' }, el('h2', {}, g.fonti_t), el('ul', {}, g.fonti.map(v => el('li', {}, v)))));
   }
 
-  // ----- buste paga del mese da un solo PDF (migrazione 29, chiesto da Franco il 5/12/2026)
+  // ----- buste paga del mese da un solo PDF (migrazione 29, chiesto da Franco il 5/12/2026; Eduversal Ltd
+  // dal 7/12/2026, migrazione 45: due buste per pagina, abbinate dal National Insurance number, ognuna
+  // ridisegnata come immagine con la sola sua metà della pagina, vedi cedolini.js)
   // Il consulente del lavoro della SRL manda ogni mese un PDF con tutte le buste (più riepiloghi e F24).
   // Qui si sceglie il file: la pagina trova la busta di ogni dipendente (cedolini.js, dal codice fiscale),
   // mostra cosa ha trovato e, alla conferma, carica ogni busta nella scheda del dipendente (solo le sue
@@ -2966,9 +2968,14 @@
   }
   // i titoli delle buste sono sempre in italiano (la SRL), qualunque sia la lingua della pagina:
   // così la stessa busta caricata due volte si riconosce
-  const titoloBusta = (mese, aggiuntiva) => aggiuntiva
-    ? `Cedolino ${aggiuntiva} ${mese.slice(0, 4)}`
-    : `Cedolino ${new Date(mese + '-01T00:00:00').toLocaleDateString('it-IT', { month: 'long', year: 'numeric' })}`;
+  // (le buste inglesi sempre in inglese)
+  const titoloBusta = (mese, aggiuntiva, formato) => formato === 'uk'
+    ? `Payslip ${new Date(mese + '-01T00:00:00').toLocaleDateString('en-GB', { month: 'long', year: 'numeric' })}`
+    : aggiuntiva
+      ? `Cedolino ${aggiuntiva} ${mese.slice(0, 4)}`
+      : `Cedolino ${new Date(mese + '-01T00:00:00').toLocaleDateString('it-IT', { month: 'long', year: 'numeric' })}`;
+  const sterline = v => (v == null ? '–'
+    : '£ ' + new Intl.NumberFormat(loc(), { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(v));
 
   function moduloBuste(persone, docs, dopo) {
     const socs = societaPer('ufficio_personale', 'consulente').filter(s => s.buste_paga === 'lettura');
@@ -2977,6 +2984,7 @@
       && (p.gestisci || (consulente() && ha('consulente', p.societa))));
     if (!dip.length) return null;
     const perCf = new Map(dip.filter(p => p.codice_fiscale).map(p => [p.codice_fiscale.toUpperCase(), p]));
+    const perNi = new Map(dip.filter(p => p.numero_ni).map(p => [p.numero_ni.toUpperCase(), p]));
     const file = el('input', { type: 'file', accept: 'application/pdf' });
     const msg = el('p', { class: 'msg', role: 'status' });
     const esito = el('div', {});
@@ -2987,10 +2995,13 @@
       if (!lettura) { metti(esito); return; }
       const { buste } = lettura;
       if (!buste.length) { metti(esito, el('p', { class: 'msg err' }, T.bu_nessuna)); return; }
+      const uk = buste.some(b => b.formato === 'uk');
       const righe = buste.map(b => {
         const sel = el('select', { 'aria-label': T.persona, onchange: () => { b.pid = sel.value || null; aggiorna(); } },
           el('option', { value: '' }, T.bu_scegli),
-          dip.map(p => el('option', { value: p.id, selected: p.id === b.pid }, `${p.cognome} ${p.nome}`)));
+          // le buste inglesi solo ai dipendenti della società inglese, le altre a quelli delle altre
+          dip.filter(p => (p.societa === 'UK') === (b.formato === 'uk'))
+            .map(p => el('option', { value: p.id, selected: p.id === b.pid }, `${p.cognome} ${p.nome}`)));
         const prendi = el('input', { type: 'checkbox', checked: b.prendi, 'aria-label': T.bu_carica_questa,
           onchange: () => { b.prendi = prendi.checked; aggiorna(); } });
         const sost = el('input', { type: 'checkbox', checked: b.sostituisci, onchange: () => { b.sostituisci = sost.checked; aggiorna(); } });
@@ -3004,16 +3015,20 @@
           metti(b.nodoStato,
             b.fatto ? el('span', { class: 'stato approvata' }, T.bu_fatto)
               : b.errore ? el('span', { class: 'msg err' }, b.errore)
-                : !b.pid ? el('span', { class: 'sotto' }, b.cf ? T.bu_non_trovato(b.nome || b.cf) : T.bu_scegli)
+                : !b.pid ? el('span', { class: 'sotto' }, b.cf ? T.bu_non_trovato(b.nome || b.cf)
+                  : b.ni ? T.bu_non_trovato_ni(b.ni) : T.bu_scegli)
                   : b.esiste ? el('label', { class: 'spunta' }, sost, T.bu_sostituisci) : el('span', { class: 'sotto' }, T.bu_nuova));
         };
         return el('tr', {},
           el('td', {}, prendi),
-          el('td', {}, T.bu_pagine(b.pagine.map(i => i + 1).join(', '))),
-          el('td', {}, sel, b.nome ? el('div', { class: 'sotto' }, T.bu_nel_pdf(b.nome)) : null),
+          el('td', {}, b.zona ? T.bu_zona(b.zona.pagina + 1, b.zona.n) : T.bu_pagine(b.pagine.map(i => i + 1).join(', '))),
+          el('td', {}, sel, b.nome ? el('div', { class: 'sotto' },
+            T.bu_nel_pdf([b.titolo_persona, b.nome].filter(Boolean).join(' '))) : null),
           el('td', {}, b.titolo),
-          el('td', { class: 'num', style: 'white-space:nowrap' }, saldoTesto(b.ferie, T.bu_gg)),
-          el('td', { class: 'num', style: 'white-space:nowrap' }, saldoTesto(b.rol, T.bu_ore)),
+          ...(uk ? [el('td', { class: 'num', style: 'white-space:nowrap' }, sterline(b.lordo)),
+            el('td', { class: 'num', style: 'white-space:nowrap' }, sterline(b.netto))]
+            : [el('td', { class: 'num', style: 'white-space:nowrap' }, saldoTesto(b.ferie, T.bu_gg)),
+              el('td', { class: 'num', style: 'white-space:nowrap' }, saldoTesto(b.rol, T.bu_ore))]),
           b.nodoStato);
       });
       const quante = () => buste.filter(b => b.prendi && b.pid && !b.fatto && (!b.esiste || b.sostituisci)).length;
@@ -3030,10 +3045,17 @@
       async function carica() {
         vai.disabled = true; via.disabled = true;
         lavori++;
+        let disegno = null;   // pdf.js, per ridisegnare le buste UK (mezza pagina ciascuna)
         try {
           const PDFLib = await caricaPdfLib();
           const sorgente = await PDFLib.PDFDocument.load(lettura.byte.slice());
           const da = buste.filter(b => b.prendi && b.pid && !b.fatto && (!b.esiste || b.sostituisci));
+          if (da.some(b => b.zona)) {
+            const pdfjs = await caricaPdfjs();
+            disegno = pdfjs.getDocument({ data: lettura.byte.slice(), wasmUrl: new URL(PDFJS + 'wasm/', location.href).href,
+              enableXfa: false, isEvalSupported: false });
+          }
+          const docJs = disegno ? await disegno.promise : null;
           let fatte = 0;
           for (const b of da) {
             esitoMsg.textContent = T.bu_in_corso(fatte + 1, da.length); esitoMsg.className = 'msg';
@@ -3041,7 +3063,7 @@
             const percorso = `${b.pid}/${b.mese}-cedolino-${caso}.pdf`;
             let caricato = false;
             try {
-              const byte = await Cedolini.dividi(PDFLib, sorgente, b.pagine);
+              const byte = b.zona ? await Cedolini.ritaglia(PDFLib, docJs, b.zona) : await Cedolini.dividi(PDFLib, sorgente, b.pagine);
               const { error } = await sb.storage.from(C.BUCKET).upload(percorso, new Blob([byte], { type: 'application/pdf' }),
                 { contentType: 'application/pdf', upsert: false });
               if (error) throw error;
@@ -3069,6 +3091,7 @@
         } catch (x) {
           esitoMsg.textContent = messaggioErrore(x); esitoMsg.className = 'msg err';
         } finally {
+          if (disegno) disegno.destroy();
           lavori--;
           via.disabled = false;
           aggiorna();
@@ -3081,9 +3104,10 @@
         }
       }
       metti(esito,
-        tabella(['', T.bu_col_pagine, T.persona, T.titolo_doc, { c: 'num', t: T.bu_col_ferie }, { c: 'num', t: T.bu_col_rol },
-          T.bu_col_stato], righe),
-        el('p', { class: 'spiega' }, T.bu_spiega_saldi),
+        tabella(['', uk ? T.bu_col_dove : T.bu_col_pagine, T.persona, T.titolo_doc,
+          ...(uk ? [{ c: 'num', t: T.bu_col_lordo }, { c: 'num', t: T.bu_col_netto }]
+            : [{ c: 'num', t: T.bu_col_ferie }, { c: 'num', t: T.bu_col_rol }]), T.bu_col_stato], righe),
+        el('p', { class: 'spiega' }, uk ? T.bu_spiega_uk : T.bu_spiega_saldi),
         azioni);
       aggiorna();
     }
@@ -3105,10 +3129,10 @@
         try { pagine = await Cedolini.testo(await caricamento.promise); } finally { caricamento.destroy(); }
         const meseFile = Cedolini.meseDaNome(fl.name);
         const buste = Cedolini.buste(pagine).map(b => {
-          const p = perCf.get(b.cf);
+          const p = b.cf ? perCf.get(b.cf) : b.ni ? perNi.get(b.ni) : null;
           const mese = b.mese || meseFile || oggi().slice(0, 7);
           return { ...b, mese, pid: p ? p.id : null, prendi: !!p, sostituisci: false,
-            titolo: titoloBusta(mese, b.aggiuntiva) };
+            titolo: titoloBusta(mese, b.aggiuntiva, b.formato) };
         });
         lettura = { byte, nome: fl.name, buste };
         msg.textContent = T.bu_trovate(buste.length, buste.filter(b => b.pid).length); msg.className = 'msg';
