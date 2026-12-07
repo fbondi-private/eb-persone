@@ -2397,7 +2397,8 @@
   const nomeVoce = v => T['voce_' + v] || v;
 
   async function vistaSponsor(main) {
-    const [scad, elenco, uk] = await Promise.all([rpc('sponsor_scadenze'), rpc('sponsor_elenco'), rpc('ukvi_elenco')]);
+    const [scad, elenco, uk, lic, cons] = await Promise.all([rpc('sponsor_scadenze'), rpc('sponsor_elenco'), rpc('ukvi_elenco'),
+      rpc('licenza_elenco'), rpc('conservazione_elenco')]);
     const apri = (pid, testo) => el('button', { class: 'btn link', type: 'button', onclick: () => apriSponsor(pid) }, testo);
     const righeScad = scad.map(s => el('tr', {},
       el('td', {}, apri(s.persona_id, s.persona)),
@@ -2421,17 +2422,28 @@
              el('span', { class: 'sotto' }, p.mancanti.map(nomeVoce).join(', '))]
           : el('span', { class: 'stato approvata' }, T.sp_completo)));
     });
+    // fase 3: licenza e persone chiave di ogni società sponsor che si gestisce, la conservazione dei documenti
+    const ricarica = () => mostraSezione();
+    const carteLic = lic.map(x => cardLicenza(x, elenco.filter(p => p.societa === x.societa), ricarica, lic.length > 1));
+    // i punti urgenti della licenza (rischio di revoca) si vedono anche in cima, con il rimando
+    const urgenti = lic.flatMap((x, k) => x.avvisi.filter(a => a.livello === 'rosso').map(a => [k, a]));
     metti(main,
       el('div', { class: 'sezione-testa' },
         el('div', {}, el('h1', {}, T.sez_sponsor), el('p', { class: 'spiega' }, T.sp_spiega)),
         el('div', { class: 'strumenti' },
+          lic.length ? el('button', { class: 'btn', type: 'button', title: T.fas_aiuto, onclick: stampaFascicolo }, T.fas_btn) : null,
           el('button', { class: 'btn', type: 'button', onclick: () => { location.hash = 'obblighi'; } }, T.sp_guida))),
-      cardUkvi(uk, () => mostraSezione()),
+      urgenti.map(([k, a]) => el('p', { class: 'attenzione' }, testoAvvisoLic(a), ' ',
+        el('button', { class: 'btn link', type: 'button',
+          onclick: () => carteLic[k].scrollIntoView({ block: 'start', behavior: 'smooth' }) }, T.lic_titolo))),
+      cardUkvi(uk, ricarica),
       el('div', { class: 'card' }, el('h2', {}, T.sp_scadenze),
         tabella([T.persona, T.sp_cosa, T.sp_quando, ''], righeScad, T.sp_nessuna_scadenza)),
       el('div', { class: 'card' }, el('h2', {}, T.sp_lavoratori),
         tabella([T.persona, T.sp_sponsorizzazione, T.sp_permesso_al, T.sp_ultimo_controllo, T.sp_passaporto, T.sp_documenti],
-          righe, T.nessuno)));
+          righe, T.nessuno)),
+      carteLic,
+      lic.length ? cardConservazione(cons, ricarica) : null);
   }
 
   // la scheda di un dipendente: si ridisegna dopo ogni salvataggio; chiusa, si aggiorna l'elenco
@@ -2900,6 +2912,295 @@
         cChi, cMot, cEv, campo(T.ukvi_esito, esito), cIl, cRif, cDa, cRic, cFile, cPerche, cDet),
       el('div', { class: 'azioni-modulo' }, invia,
         el('button', { class: 'btn', type: 'button', onclick: opz.annulla }, T.annulla), msg));
+  }
+
+  // ----- licenza, persone chiave, conservazione e fascicolo per l'ispezione (migrazione 46, fase 3)
+  // Le persone chiave sono quelle dello SMS; un cambio salvato con «da comunicare» finisce tra le comunicazioni da
+  // fare (20 giorni lavorativi). I documenti si distruggono solo a mano, uno per uno, e ne resta traccia.
+  const RUOLI_CHIAVE = ['authorising_officer', 'key_contact', 'level1', 'level2'];
+  const nomeRuoloChiave = r => T['lic_r_' + r] || r;
+  const testoAvvisoLic = a => {
+    const t = T['lic_a_' + a.tipo];
+    return typeof t === 'function' ? t(Object.assign({}, a, { data: a.data ? data(a.data) : null })) : t || a.tipo;
+  };
+  const periodoChiave = c => (c.al ? T.lic_dal_al(data(c.dal), data(c.al)) : T.lic_dal(data(c.dal)));
+  const accessoSms = c => (['level1', 'level2'].includes(c.ruolo) ? data(c.ultimo_accesso_sms) || '–' : '');
+
+  // x: una società di licenza_elenco; dip: i suoi dipendenti (per collegare una persona chiave all'applicativo)
+  function cardLicenza(x, dip, dopo, conNome) {
+    const l = x.licenza, o = x.oggi;
+    const zona = el('div', {});
+    const chiudi = () => metti(zona);
+    const mostra = f => { metti(zona, f); zona.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); };
+    const attuali = x.persone_chiave.filter(c => !c.al || c.al >= o);
+    const passate = x.persone_chiave.filter(c => c.al && c.al < o);
+    const intest = [T.lic_ruolo, T.persona, T.lic_periodo, T.lic_accesso_sms, ''];
+    const righe = lista => lista.map(c => {
+      const togli = conConferma(T.togli, T.ukvi_conferma_togli, async () => {
+        try { await rpc('persona_chiave_togli', { kid: c.id }); avviso(T.salvato); dopo(); } catch (e) { errore(e); }
+      }, 'neg');
+      togli.title = T.lic_togli_title;
+      return el('tr', {},
+        el('td', {}, nomeRuoloChiave(c.ruolo)),
+        el('td', {}, c.nome, c.email ? el('span', { class: 'sotto' }, c.email) : null),
+        el('td', {}, periodoChiave(c)),
+        el('td', {}, accessoSms(c)),
+        el('td', { class: 'azioni' },
+          el('button', { class: 'btn piccolo', type: 'button', onclick: () => mostra(moduloChiave(x, dip, c, dopo, chiudi)) },
+            T.lic_modifica_persona), togli));
+    });
+    const datiLic = l ? [
+      tabellaLettura([[T.lic_numero, l.numero], [T.lic_rating, T['lic_rating_' + l.rating]],
+        [T.lic_piano, l.rating === 'B' ? data(l.piano_azione_al) : ''], [T.lic_rilasciata, data(l.rilasciata_il)],
+        [T.lic_scade, data(l.scade_il)], [T.lic_percorsi, l.percorsi],
+        [T.lic_cos, l.cos_anno_dal ? T.lic_cos_usati(x.cos_usati, l.cos_assegnati, data(l.cos_anno_dal)) : ''],
+        [T.lic_note, l.note]]),
+      el('p', { class: 'sotto' }, T.lic_aggiornata(data(l.aggiornato_il), l.aggiornato_da)),
+      el('div', { class: 'azioni-modulo' },
+        el('button', { class: 'btn', type: 'button', onclick: () => mostra(moduloLicenza(x, dopo, chiudi)) }, T.lic_modifica))]
+      : moduloLicenza(x, dopo, null);
+    return el('div', { class: 'card', id: 'card-licenza-' + x.societa },
+      el('h2', {}, conNome ? `${T.lic_titolo} · ${x.nome}` : T.lic_titolo), el('p', { class: 'spiega' }, T.lic_spiega),
+      x.avvisi.length ? [el('h4', {}, T.lic_avvisi), el('ul', { class: 'elenco-ruoli' }, x.avvisi.map(a => el('li', {},
+        el('span', {}, testoAvvisoLic(a)),
+        el('span', { class: 'stato ' + (LIVELLO_STATO[a.livello] || 'info') }, T['lic_livello_' + a.livello] || a.livello))))] : null,
+      el('h4', { style: 'margin-top:16px' }, T.fas_licenza), datiLic,
+      el('h4', { style: 'margin-top:16px' }, T.lic_persone),
+      tabella(intest, righe(attuali), T.lic_nessuna_persona),
+      el('div', { class: 'azioni-modulo' },
+        el('button', { class: 'btn', type: 'button', onclick: () => mostra(moduloChiave(x, dip, {}, dopo, chiudi)) }, T.lic_aggiungi)),
+      zona,
+      passate.length ? el('details', {}, el('summary', {}, T.lic_passate_n(passate.length)), tabella(intest, righe(passate))) : null);
+  }
+
+  function moduloLicenza(x, dopo, annulla) {
+    const l = x.licenza || {};
+    const inp = (k, tipo, extra) => el('input', Object.assign({ type: tipo, value: l[k] == null ? '' : l[k] }, extra || {}));
+    const numero = inp('numero', 'text', { maxlength: '24', autocapitalize: 'characters' });
+    const rating = el('select', {}, ['A', 'B'].map(v => el('option', { value: v, selected: v === (l.rating || 'A') }, T['lic_rating_' + v])));
+    const piano = inp('piano_azione_al', 'date'), ril = inp('rilasciata_il', 'date'), scade = inp('scade_il', 'date');
+    const perc = inp('percorsi', 'text', { maxlength: '200' });
+    const cosDal = inp('cos_anno_dal', 'date'), cosN = inp('cos_assegnati', 'number', { min: '0', step: '1' });
+    const note = el('textarea', { maxlength: '1000' }); note.value = l.note || '';
+    const cPiano = campo(T.lic_piano, piano);
+    const aggiorna = () => { cPiano.hidden = rating.value !== 'B'; };
+    rating.addEventListener('change', aggiorna);
+    aggiorna();
+    const msg = el('p', { class: 'msg', role: 'status' });
+    const invia = el('button', { class: 'btn primary', type: 'submit' }, T.lic_salva);
+    const v = c => (c.value === '' ? null : c.value);
+    return el('form', { onsubmit: async e => {
+      e.preventDefault();
+      invia.disabled = true;
+      try {
+        await rpc('licenza_salva', { soc: x.societa, dati: { numero: v(numero), rating: rating.value,
+          piano_azione_al: rating.value === 'B' ? v(piano) : null, rilasciata_il: v(ril), scade_il: v(scade),
+          percorsi: perc.value.trim() || null, cos_anno_dal: v(cosDal), cos_assegnati: v(cosN), note: note.value.trim() || null } });
+        avviso(T.salvato);
+        dopo();
+      } catch (er) { msg.textContent = messaggioErrore(er); msg.className = 'msg err'; }
+      finally { invia.disabled = false; }
+    } },
+      x.licenza ? el('h4', { style: 'margin-top:16px' }, T.lic_modifica) : null,
+      el('div', { class: 'modulo', style: 'margin-top:8px' },
+        campo(T.lic_numero, numero, T.lic_numero_aiuto), campo(T.lic_rating, rating), cPiano,
+        campo(T.lic_rilasciata, ril), campo(T.lic_scade, scade, T.lic_scade_aiuto),
+        campo(T.lic_percorsi, perc, T.lic_percorsi_aiuto, 'largo'),
+        campo(T.lic_cos_dal, cosDal, T.lic_cos_dal_aiuto), campo(T.lic_cos_assegnati, cosN),
+        el('label', { class: 'campo largo' }, T.lic_note, note)),
+      el('div', { class: 'azioni-modulo' }, invia,
+        annulla ? el('button', { class: 'btn', type: 'button', onclick: annulla }, T.annulla) : null, msg));
+  }
+
+  // nuova persona chiave (c = {}) o modifica di una registrata; il ruolo non cambia (si chiude e se ne aggiunge una)
+  function moduloChiave(x, dip, c, dopo, annulla) {
+    const nuova = !c.id, o = x.oggi;
+    const ruolo = el('select', {}, RUOLI_CHIAVE.filter(r => r !== 'level2').map(r => el('option', { value: r }, nomeRuoloChiave(r))));
+    const collega = el('select', {}, el('option', { value: '' }, T.lic_collega_nessuno),
+      dip.map(p => el('option', { value: p.id, selected: p.id === c.persona_id }, `${p.cognome} ${p.nome}`)));
+    const nome = el('input', { type: 'text', value: c.persona_id ? '' : c.nome || '', maxlength: '120' });
+    const email = el('input', { type: 'email', value: c.email || '', maxlength: '200' });
+    const dal = el('input', { type: 'date', value: c.dal || o, required: true });
+    const al = el('input', { type: 'date', value: c.al || '' });
+    const acc = el('input', { type: 'date', value: c.ultimo_accesso_sms || '', max: o });
+    const note = el('input', { type: 'text', value: c.note || '', maxlength: '500' });
+    const comunica = el('input', { type: 'checkbox', checked: true });
+    const cNome = campo(T.lic_nome, nome, T.lic_nome_aiuto), cAl = campo(T.lic_al_campo, al, T.lic_al_aiuto);
+    const cAcc = campo(T.lic_accesso_sms, acc, T.lic_accesso_aiuto);
+    const testoCom = el('span', {});
+    const cCom = el('label', { class: 'campo largo' }, el('span', {}, comunica, ' ', testoCom),
+      nuova ? el('span', { class: 'aiuto' }, T.lic_comunica_aiuto) : null);
+    const sostituisce = el('p', { class: 'spiega' });
+    const aggiorna = () => {
+      const r = nuova ? ruolo.value : c.ruolo;
+      cAcc.hidden = !['level1', 'level2'].includes(r);
+      cNome.hidden = !!collega.value;
+      nome.required = !collega.value;
+      cAl.hidden = nuova;
+      // un nuovo AO o Key Contact chiude quello in carica il giorno prima
+      const vecchio = nuova && ['authorising_officer', 'key_contact'].includes(r) && x.persone_chiave.find(k => k.ruolo === r && !k.al);
+      sostituisce.textContent = vecchio ? T.lic_sostituisce(vecchio.nome) : '';
+      sostituisce.hidden = !vecchio;
+      // modificando, si comunica solo l'uscita dal ruolo (la data «Fino al» messa ora)
+      testoCom.textContent = nuova ? T.lic_comunica : T.lic_comunica_fine;
+      cCom.hidden = !nuova && !(al.value && !c.al);
+    };
+    [ruolo, collega, al].forEach(k => k.addEventListener('change', aggiorna));
+    al.addEventListener('input', aggiorna);
+    aggiorna();
+    const msg = el('p', { class: 'msg', role: 'status' });
+    const invia = el('button', { class: 'btn primary', type: 'submit' }, T.salva_btn);
+    return el('form', { onsubmit: async e => {
+      e.preventDefault();
+      const dati = { persona_id: collega.value || null, nome: collega.value ? '' : nome.value.trim(), email: email.value.trim() || null,
+        dal: dal.value, al: nuova ? null : al.value || null, ultimo_accesso_sms: cAcc.hidden ? null : acc.value || null,
+        note: note.value.trim() || null };
+      if (nuova) Object.assign(dati, { societa: x.societa, ruolo: ruolo.value });
+      invia.disabled = true;
+      try {
+        const r = await rpc('persona_chiave_salva', { dati, kid: c.id || null, comunica: !cCom.hidden && comunica.checked });
+        avviso(r && r.comunicazioni ? T.lic_salvata_com : T.salvato);
+        dopo();
+      } catch (er) { msg.textContent = messaggioErrore(er); msg.className = 'msg err'; }
+      finally { invia.disabled = false; }
+    } },
+      el('h4', { style: 'margin-top:16px' }, nuova ? T.lic_aggiungi : `${nomeRuoloChiave(c.ruolo)} · ${c.nome}`),
+      el('div', { class: 'modulo', style: 'margin-top:8px' },
+        nuova ? campo(T.lic_ruolo, ruolo, T.lic_level2_spiega) : null, campo(T.lic_collega, collega), cNome,
+        campo(T.lic_email, email), campo(T.lic_dal_campo, dal), cAl, cAcc, campo(T.lic_note, note, null, 'largo'), cCom),
+      sostituisce,
+      el('div', { class: 'azioni-modulo' }, invia, el('button', { class: 'btn', type: 'button', onclick: annulla }, T.annulla), msg));
+  }
+
+  // i documenti con una data di conservazione: quelli oltre la data si possono distruggere (con conferma)
+  function cardConservazione(cons, dopo) {
+    const scaduti = cons.documenti.filter(d => d.scaduto), altri = cons.documenti.filter(d => !d.scaduto);
+    const apri = (pid, testo) => el('button', { class: 'btn link', type: 'button', onclick: () => apriSponsor(pid) }, testo);
+    const regola = d => T['cons_regola_' + d.regola] || d.regola;
+    const categoria = c => T['cat_' + c] || c;
+    const intest = [T.persona, T.titolo_doc, T.cons_fino, ''];
+    const riga = (d, distruggi) => el('tr', {},
+      el('td', {}, apri(d.persona_id, d.persona)),
+      el('td', {}, d.titolo, el('span', { class: 'sotto' }, [categoria(d.categoria), data(d.caricato_il)].filter(Boolean).join(' · '))),
+      el('td', {}, data(d.fino_al), el('span', { class: 'sotto' }, regola(d))),
+      el('td', { class: 'azioni' },
+        el('button', { class: 'btn piccolo', type: 'button', onclick: () => apriDocumento(d) }, T.apri),
+        distruggi ? conConferma(T.cons_distruggi, T.cons_conferma, async () => {
+          try {
+            const perc = await rpc('documento_distruggi', { did: d.id });
+            // il documento non c'è più: si toglie anche il file (se non riesce resta un file orfano, che si toglie dopo)
+            if (perc) await sb.storage.from(C.BUCKET).remove([perc]).catch(() => {});
+            avviso(T.cons_distrutto);
+            dopo();
+          } catch (e) { errore(e); }
+        }, 'neg') : null));
+    const righeDistrutti = cons.distrutti.map(t => el('tr', {},
+      el('td', {}, data(t.distrutto_il)),
+      el('td', {}, t.persona),
+      el('td', {}, t.titolo, el('span', { class: 'sotto' }, categoria(t.categoria))),
+      el('td', {}, data(t.fino_al), el('span', { class: 'sotto' }, regola(t))),
+      el('td', {}, t.da_nome || '–')));
+    return el('div', { class: 'card' },
+      el('h2', {}, T.cons_titolo), el('p', { class: 'spiega' }, T.cons_spiega),
+      el('h4', {}, T.cons_da_distruggere),
+      tabella(intest, scaduti.map(d => riga(d, true)), T.cons_niente),
+      altri.length ? el('details', {}, el('summary', {}, T.cons_altri_n(altri.length)), tabella(intest, altri.map(d => riga(d, false)))) : null,
+      righeDistrutti.length ? el('details', {}, el('summary', {}, T.cons_distrutti_n(righeDistrutti.length)),
+        tabella([T.cons_il, T.persona, T.titolo_doc, T.cons_fino, T.cons_da], righeDistrutti)) : null);
+  }
+
+  // il fascicolo per l'ispezione: un foglio A4 con licenza, persone chiave e l'elenco dei lavoratori sponsorizzati,
+  // poi una pagina per ogni lavoratore con i dati, i controlli, i recapiti, la lista dell'Appendix D, le comunicazioni
+  // fatte e i documenti tenuti. Solo fatti: le cose da sistemare restano nella pagina.
+  async function stampaFascicolo() {
+    const w = window.open('', '_blank');
+    if (!w) return;
+    w.document.write(`<p style="font:14px -apple-system,Helvetica,sans-serif;color:#626a76;padding:24px">${escH(T.fas_carico)}</p>`);
+    let lic, persone;
+    try {
+      const [l, elenco] = await Promise.all([rpc('licenza_elenco'), rpc('sponsor_elenco')]);
+      const schede = await Promise.all(elenco.map(p => Promise.all([rpc('sponsor_scheda', { pid: p.id }), rpc('documenti_elenco', { pid: p.id })])));
+      lic = l;
+      persone = schede.filter(([s]) => s.sponsorizzazioni.length).map(([s, docs]) => ({ s, docs: docs.filter(d => d.persona_id === s.persona.id) }));
+    } catch (e) { w.close(); errore(e); return; }
+    if (w.closed) return;
+    w.document.open();
+    const tab = (intest, righe) => (righe.length ? `<table><thead><tr>${intest.map(h => `<th>${escH(h)}</th>`).join('')}</tr></thead>
+      <tbody>${righe.map(r => `<tr>${r.map(c => `<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table>` : '<p class="nessuno">–</p>');
+    const due = (a, b) => `${escH(a)}${b ? `<span class="pic">${escH(b)}</span>` : ''}`;
+    const corrente = s => s.sponsorizzazioni.find(z => !z.terminata_il) || s.sponsorizzazioni[0];
+    const nomeP = s => `${s.persona.nome} ${s.persona.cognome}`;
+    let html = '';
+    lic.forEach((x, k) => {
+      const l = x.licenza || {};
+      const suoi = persone.filter(p => p.s.persona.societa === x.societa);
+      html += (k ? '<div style="break-before:page;page-break-before:always"></div>' : '')
+        + testaFoglio({ tipo: T.fas_tipo, titolo: T.fas_titolo, sotto: T.fas_sotto(data(x.oggi)), soc: x.societa })
+        + `<h2>${escH(T.fas_licenza)}</h2>` + infoFoglio([[T.lic_numero, l.numero], [T.lic_rating, l.rating ? T['lic_rating_' + l.rating] : ''],
+          [T.lic_piano, l.rating === 'B' ? data(l.piano_azione_al) : ''], [T.lic_rilasciata, data(l.rilasciata_il)],
+          [T.lic_scade, data(l.scade_il)], [T.lic_percorsi, l.percorsi],
+          [T.lic_cos, l.cos_anno_dal ? T.lic_cos_usati(x.cos_usati, l.cos_assegnati, data(l.cos_anno_dal)) : '']])
+        + `<h2>${escH(T.lic_persone)}</h2>` + tab([T.lic_ruolo, T.persona, T.lic_periodo, T.lic_accesso_sms],
+          x.persone_chiave.map(c => [escH(nomeRuoloChiave(c.ruolo)), due(c.nome, c.email), escH(periodoChiave(c)), escH(accessoSms(c))]))
+        + `<h2>${escH(T.fas_lavoratori)}</h2>` + (suoi.length ? tab([' ', T.persona, T.sp_sponsorizzazione, T.sp_permesso_al, T.sp_ultimo_controllo],
+          suoi.map(({ s }, i) => { const z = corrente(s), c = s.controlli[0];
+            return [`<span class="rif">W${i + 1}</span>`, due(nomeP(s), s.persona.data_cessazione ? T.sp_cessato(data(s.persona.data_cessazione)) : null),
+              due(T['visto_' + z.tipo_visto] || z.tipo_visto, `CoS ${z.cos_numero}`), escH(data(z.permesso_al) || '–'),
+              c ? due(data(c.eseguito_il), T['rtw_esito_' + c.esito]) : '–']; }))
+          : `<p class="nessuno">${escH(T.fas_nessun_lavoratore)}</p>`);
+    });
+    scriviFoglio(w, T.fas_titolo, T.fas_piede, html);
+    const box = w.document.getElementById('ricevute');
+    let n = 0;
+    for (const x of lic) {
+      for (const { s, docs } of persone.filter(p => p.s.persona.societa === x.societa)) {
+        n++;
+        const i = s.identita || {}, k = s.contatori;
+        const cedolini = docs.filter(d => d.categoria === 'cedolino').map(d => d.mese || d.caricato_il).sort();
+        const altriDoc = docs.filter(d => d.categoria !== 'cedolino' && (CAT_SPONSOR.includes(d.categoria) || d.categoria === 'contratto'));
+        let h = `<div class="barra"><div><b>W${n}</b>${escH(nomeP(s))}</div><span class="pic">${escH(T.fas_lavoratore)}</span></div>`
+          + infoFoglio([[T.fas_assunto, data(s.persona.data_assunzione)], [T.fas_cessato, data(s.persona.data_cessazione)],
+            [T.numero_ni, s.persona.numero_ni], [T.sp_nazionalita, i.nazionalita], [T.sp_pass_numero, i.passaporto_numero],
+            [T.sp_pass_paese, i.passaporto_paese], [T.sp_pass_scadenza, data(i.passaporto_scadenza)]]);
+        for (const z of s.sponsorizzazioni) {
+          h += `<h2>${escH(T.sp_sez_cos)} · CoS ${escH(z.cos_numero)}</h2>`
+            + infoFoglio(CAMPI_SP.map(([c, t]) => [T[t], valoreSp(c, z[c]) === '–' ? '' : valoreSp(c, z[c])]));
+        }
+        h += `<h2>${escH(T.sp_sez_rtw)}</h2>` + tab([T.rtw_data, T.rtw_tipo, T.rtw_esito, T.rtw_chi, T.rtw_prova],
+          s.controlli.map(c => [escH(data(c.eseguito_il)), due(T['rtw_tipo_' + c.tipo] || c.tipo, c.verifica_foto ? `${T.rtw_foto}: ${T['rtw_foto_' + c.verifica_foto]}` : null),
+            due(T['rtw_esito_' + c.esito], c.valido_al ? T.sp_fino_al(data(c.valido_al)) : null), due(c.eseguito_da || '–', c.note),
+            escH(c.documento ? c.documento.titolo : T.rtw_senza_prova)]))
+          + `<h2>${escH(T.sp_sez_recapiti)}</h2>` + tab([T.rec_dal, T.rec_indirizzo, T.rec_contatti],
+            s.recapiti.map(r => [escH(data(r.valido_dal)), escH([r.indirizzo, [r.cap, r.citta].filter(Boolean).join(' '), r.paese].filter(Boolean).join(', ')),
+              due(r.email_personale || '–', r.telefono)]))
+          + `<h2>${escH(T.sp_sez_documenti)}</h2>` + tab([T.titolo_doc, ' '], s.checklist.filter(v => v.serve)
+            .map(v => [escH(nomeVoce(v.voce)), escH(v.presente ? T.sp_c_si : T.sp_c_no)]));
+        if (k) {
+          h += `<h2>${escH(T.fas_assenze)}</h2>` + infoFoglio([[T.ukvi_c_retribuite(k.anno), `${num(k.non_retribuite)} / ${k.soglia}`],
+            [T.ukvi_c_fila, `${k.di_fila_ora} (${T.ukvi_c_fila_max(k.di_fila_max)})`]]);
+        }
+        if (s.comunicazioni) {
+          h += `<h2>${escH(T.ukvi_titolo)}</h2>` + tab([T.sp_cosa, T.ukvi_fatto_il, T.ukvi_esito],
+            s.comunicazioni.registro.map(c => [due(nomeMotivo(c.motivo), c.dettagli), due(data(c.evento_il), T.ukvi_entro(data(c.scade_il))),
+              c.stato === 'inviata' ? due(T.ukvi_inviata_il(data(c.inviata_il)), [c.riferimento, c.inviata_da].filter(Boolean).join(' · '))
+                : due(T.ukvi_non_dovuta, c.perche_no)]));
+        }
+        h += `<h2>${escH(T.fas_documenti)}</h2>` + tab([T.titolo_doc, T.categoria, T.fas_caricato],
+          altriDoc.map(d => [escH(d.titolo), escH(T['cat_' + d.categoria] || d.categoria), escH(data(d.caricato_il))])
+            .concat(cedolini.length ? [[escH(`${T.voce_cedolino} (${cedolini.length})`), escH(T.cat_cedolino),
+              escH(cedolini.length > 1 ? `${data(cedolini[0])} – ${data(cedolini[cedolini.length - 1])}` : data(cedolini[0]))]] : []))
+          + `<p class="spiega">${escH(T.fas_doc_nota)}</p>`;
+        const sez = w.document.createElement('section');
+        sez.className = 'allegato';
+        sez.innerHTML = h;
+        box.append(sez);
+      }
+    }
+    // il logo si carica dal sito: si aspetta un momento prima della stampa
+    const logo = w.document.querySelector('.marchio img');
+    if (logo && !logo.complete) await Promise.race([new Promise(ok => { logo.onload = logo.onerror = ok; }), new Promise(r => setTimeout(r, 5000))]);
+    await new Promise(r => setTimeout(r, 300));
+    if (!w.closed) w.print();
   }
 
   // ----- I miei dati (dipendenti della società sponsor): recapiti da aggiornare, il resto in sola lettura
