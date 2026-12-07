@@ -5211,6 +5211,9 @@ tfoot td{border-top:1.5px solid #1f2328;border-bottom:0;font-weight:700}
 .barra b{margin-right:8px;font-size:12pt;color:#2453c7}
 .barra .pic{text-align:right;white-space:nowrap}
 .allegato img{display:block;max-width:100%;max-height:242mm;margin:0 auto;border:1px solid #e2e5e9}
+.pagine{box-sizing:content-box;max-width:100%;margin:0 auto;border:1px solid #e2e5e9}
+.allegato .pagine img{max-height:none;border:0}
+.pagine .salto{height:0;margin:3mm 0;border-top:1px dashed #b9bfc7}
 .manca{padding:30px;border:1px dashed #e2e5e9;border-radius:6px;text-align:center;color:#b8322a}
 .attesa{max-width:210mm;margin:0 auto;color:#626a76}
 @media print{.attesa{display:none}}
@@ -5340,14 +5343,15 @@ tfoot td{border-top:1.5px solid #1f2328;border-bottom:0;font-weight:700}
     }
     return pdfjsPronto;
   }
-  async function paginePdf(blob) {
+  // le pagine di un PDF disegnate una alla volta, ognuna passata a perPagina(canvas, numero)
+  async function paginePdf(blob, perPagina) {
     const pdfjs = await caricaPdfjs();
     const caricamento = pdfjs.getDocument({ data: new Uint8Array(await blob.arrayBuffer()),
       wasmUrl: new URL(PDFJS + 'wasm/', location.href).href, enableXfa: false });
     try {
       const doc = await caricamento.promise;
-      const pagine = [];
-      for (let i = 1; i <= Math.min(doc.numPages, MAX_PAGINE_RICEVUTA); i++) {
+      const lette = Math.min(doc.numPages, MAX_PAGINE_RICEVUTA);
+      for (let i = 1; i <= lette; i++) {
         const pg = await doc.getPage(i);
         const base = pg.getViewport({ scale: 1 });
         const vp = pg.getViewport({ scale: Math.min(2.5, 1600 / Math.max(base.width, 1)) });
@@ -5359,11 +5363,98 @@ tfoot td{border-top:1.5px solid #1f2328;border-bottom:0;font-weight:700}
         // intent 'print': con 'display' pdf.js aspetta i fotogrammi del browser, che nella scheda rimasta
         // dietro la finestra di stampa si fermano, e la stampa restava ferma alla prima ricevuta in PDF
         await pg.render({ canvasContext: ctx, viewport: vp, intent: 'print' }).promise;
-        pagine.push(cv.toDataURL('image/jpeg', 0.88));
         pg.cleanup();
+        perPagina(cv, i);
+        cv.width = cv.height = 0;   // libera subito la memoria della pagina
       }
-      return { pagine, totale: doc.numPages };
+      return { lette, totale: doc.numPages };
     } finally { caricamento.destroy(); }
+  }
+
+  // Le pagine di una ricevuta in PDF non vanno una per foglio: si toglie il bianco sopra e sotto e si
+  // mettono una dopo l'altra finché ci stanno, divise da una riga tratteggiata. Una pagina che non ci sta
+  // si spezza in una striscia bianca fra due blocchi (mai in mezzo al testo) e continua sul foglio dopo;
+  // se non c'è un punto buono va intera sul foglio dopo. Le pagine bianche non si stampano.
+  // Misure in mm: lo spazio per le immagini in un foglio A4 sotto la barra, e il distacco fra due pagine.
+  // Se a un foglio mancano pochi mm (fino al 6%) per la pagina che segue, tutto il foglio si rimpicciolisce un poco.
+  const FOGLIO_LARGO = 183, FOGLIO_ALTO = 242, STACCO = 7, PEZZO_MINIMO = 40, STRETTA = 0.06;
+  // per ogni riga di pixel: 1 se è bianca (i PDF disegnati hanno il bianco puro; le scansioni no, e
+  // allora non si taglia niente e la pagina resta com'è)
+  function righeBianche(cv) {
+    const w = cv.width, h = cv.height, px = cv.getContext('2d').getImageData(0, 0, w, h).data;
+    const bianca = new Uint8Array(h);
+    for (let y = 0; y < h; y++) {
+      let ok = 1;
+      for (let i = y * w * 4, fine = i + w * 4; i < fine; i += 8)
+        if (px[i] < 250 || px[i + 1] < 250 || px[i + 2] < 250) { ok = 0; break; }
+      bianca[y] = ok;
+    }
+    return bianca;
+  }
+  // il punto dove spezzare: la striscia bianca (almeno 10 righe) più in basso fra «da» e «fino»
+  function puntoDiTaglio(bianca, da, fino) {
+    let n = 0;
+    for (let y = Math.min(fino, bianca.length) - 1; y > da; y--) {
+      if (!bianca[y]) { n = 0; continue; }
+      if (++n >= 10) return y + 5;
+    }
+    return null;
+  }
+  function impaginaPdf() {
+    const fogli = [];
+    let foglio = null, resta = 0;
+    const nuovo = () => { foglio = { pezzi: [] }; fogli.push(foglio); resta = FOGLIO_ALTO; };
+    function aggiungi(cv, numero) {
+      const bianca = righeBianche(cv);
+      let su = bianca.indexOf(0);
+      if (su < 0) return;
+      const bordo = Math.round(cv.width / 100);
+      let giu = Math.min(cv.height, bianca.lastIndexOf(0) + 1 + bordo);
+      su = Math.max(0, su - bordo);
+      let k = FOGLIO_LARGO / cv.width;   // mm per pixel
+      // una pagina più alta del foglio si rimpicciolisce finché ci sta, come le foto (anche uno screenshot
+      // salvato in PDF); si spezza solo una pagina lunga, oltre due fogli, che ha strisce bianche dove tagliarla
+      const lunga = (giu - su) * k > 2 * FOGLIO_ALTO && puntoDiTaglio(bianca, su + bordo, giu - bordo);
+      if ((giu - su) * k > FOGLIO_ALTO && !lunga) k = FOGLIO_ALTO / (giu - su);
+      if (!foglio) nuovo();
+      let y = su, segue = false;
+      const metti = (a, b, stacco) => {
+        const c = document.createElement('canvas');
+        c.width = cv.width; c.height = b - a;
+        c.getContext('2d').drawImage(cv, 0, a, cv.width, b - a, 0, 0, cv.width, b - a);
+        foglio.pezzi.push({ src: c.toDataURL('image/jpeg', 0.88), largo: cv.width * k, alto: (b - a) * k, numero, segue });
+        resta -= (b - a) * k + stacco;
+      };
+      while (y < giu) {
+        const vuoto = !foglio.pezzi.length, stacco = vuoto ? 0 : STACCO, spazio = resta - stacco;
+        if ((giu - y) * k <= spazio + (vuoto ? 0.01 : FOGLIO_ALTO * STRETTA)) { metti(y, giu, stacco); break; }
+        // su un foglio già iniziato si spezza solo se qui resta un pezzo che si legge; su un foglio
+        // vuoto solo oltre metà foglio, e senza strisce bianche con un taglio netto
+        const minimo = vuoto ? FOGLIO_ALTO / 2 : PEZZO_MINIMO;
+        let taglio = spazio >= minimo ? puntoDiTaglio(bianca, y + Math.ceil(minimo / k), y + Math.floor(spazio / k)) : null;
+        if (!taglio && vuoto) taglio = y + Math.floor(spazio / k);
+        if (taglio) {
+          metti(y, taglio, stacco);
+          let dopo = taglio;
+          while (dopo < giu && bianca[dopo]) dopo++;
+          if (dopo >= giu) break;   // sotto il taglio c'era solo il margine bianco: la pagina è finita
+          y = Math.max(taglio, dopo - bordo);
+          segue = true;
+        }
+        nuovo();
+      }
+      // l'ultimo «nuovo()» dopo un taglio in fondo alla pagina può restare vuoto: lo toglie fine()
+    }
+    // i fogli pieni; quelli che sforano un poco si stringono: le pagine rimpicciolite tutte della stessa misura
+    function fine() {
+      const pieni = fogli.filter(f => f.pezzi.length);
+      for (const f of pieni) {
+        const stacchi = (f.pezzi.length - 1) * STACCO, alto = f.pezzi.reduce((t, p) => t + p.alto, 0);
+        if (alto + stacchi > FOGLIO_ALTO) f.pezzi.forEach(p => { p.largo *= (FOGLIO_ALTO - stacchi) / alto; });
+      }
+      return pieni;
+    }
+    return { aggiungi, fine };
   }
   // una foto pronta per il foglio: girata come va (EXIF) e ridotta, il lato lungo a 2000 px
   async function immagineStampa(blob) {
@@ -5403,27 +5494,47 @@ tfoot td{border-top:1.5px solid #1f2328;border-bottom:0;font-weight:700}
     };
     for (const [i, v] of voci.entries()) {
       attesa.textContent = `${T.preparo_ricevute} ${i + 1}/${voci.length}`;
-      let fonti = [], totale = 0;
+      let fogli = [], foto = null, lette = 0, totale = 0;
       try {
         const { data: blob, error } = await sb.storage.from(RICEVUTE).download(v.ricevuta);
         if (error || !blob) throw error || new Error('ricevuta_vuota');
-        if (/\.pdf$/i.test(v.ricevuta)) { const p = await paginePdf(blob); fonti = p.pagine; totale = p.totale; }
-        else { fonti = [await immagineStampa(blob)]; totale = 1; }
-      } catch (e) { console.warn('ricevuta non inclusa', e); fonti = []; }
+        if (/\.pdf$/i.test(v.ricevuta)) {
+          const imp = impaginaPdf();
+          ({ lette, totale } = await paginePdf(blob, imp.aggiungi));
+          fogli = imp.fine();
+        } else foto = await immagineStampa(blob);
+      } catch (e) { console.warn('ricevuta non inclusa', e); fogli = []; foto = null; }
       if (w.closed) return;
-      if (!fonti.length) {
+      if (foto) {
+        const img = w.document.createElement('img');
+        img.src = foto; img.alt = v.titolo;
+        immagini.push(img);
+        pagina(v, v.dettaglio, img);
+        continue;
+      }
+      if (!fogli.length) {
         const p = w.document.createElement('p');
         p.className = 'manca'; p.textContent = T.ricevuta_non_inclusa;
         pagina(v, v.dettaglio, p);
         continue;
       }
-      fonti.forEach((src, k) => {
-        const img = w.document.createElement('img');
-        img.src = src; img.alt = v.titolo;
-        immagini.push(img);
-        const destra = [v.dettaglio, totale > 1 ? T.st_pagina_di(k + 1, totale) : null,
-          k === fonti.length - 1 && totale > fonti.length ? T.ricevuta_pagine(fonti.length, totale) : null];
-        pagina(v, destra.filter(Boolean).join(' · '), img);
+      // un foglio per volta: i pezzi di pagina nella cornice, con la riga tratteggiata dove cambia pagina
+      fogli.forEach((f, k) => {
+        const cornice = w.document.createElement('div');
+        cornice.className = 'pagine';
+        cornice.style.width = Math.max(...f.pezzi.map(p => p.largo)).toFixed(2) + 'mm';
+        f.pezzi.forEach((p, j) => {
+          if (j) cornice.append(Object.assign(w.document.createElement('div'), { className: 'salto' }));
+          const img = w.document.createElement('img');
+          img.src = p.src; img.alt = v.titolo; img.style.width = p.largo.toFixed(2) + 'mm';
+          immagini.push(img);
+          cornice.append(img);
+        });
+        const n = [...new Set(f.pezzi.map(p => p.numero))];
+        const quali = totale < 2 ? null : n.length === 1 ? T.st_pagina_di(n[0], totale) : T.st_pagine_di(n[0], n[n.length - 1], totale);
+        const destra = [v.dettaglio, quali, f.pezzi[0].segue ? T.st_segue : null,
+          k === fogli.length - 1 && totale > lette ? T.ricevuta_pagine(lette, totale) : null];
+        pagina(v, destra.filter(Boolean).join(' · '), cornice);
       });
     }
     attesa.remove();
