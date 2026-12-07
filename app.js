@@ -1971,14 +1971,16 @@
       const etCodice = p.societa === 'UK' ? T.banca_codice_uk : p.societa === 'US' ? T.banca_codice_us : T.banca_codice;
       if (!d.gestisci) {
         metti(box, el('h3', {}, T.banca_titolo), tabellaLettura([[T.banca_intestatario, b.intestatario], [T.banca_nome, b.banca],
-          [T.banca_iban, b.iban], [T.banca_bic, b.bic], [T.banca_conto, b.numero_conto], [etCodice, b.codice_banca]], T.banca_nessuna));
+          [T.banca_iban, b.iban], [T.banca_bic, b.bic], [T.banca_swift, b.bic_swift], [T.banca_conto, b.numero_conto], [etCodice, b.codice_banca]], T.banca_nessuna));
         return;
       }
       const f = {
         intestatario: el('input', { type: 'text', value: b.intestatario || '', maxlength: '120', placeholder: `${p.nome} ${p.cognome}` }),
         banca: el('input', { type: 'text', value: b.banca || '', maxlength: '120' }),
         iban: el('input', { type: 'text', value: b.iban || '', maxlength: '42', autocapitalize: 'characters', autocomplete: 'off' }),
-        bic: el('input', { type: 'text', value: b.bic || '', maxlength: '11', autocapitalize: 'characters', autocomplete: 'off' }),
+        // niente maxlength a 11: un testo più lungo tagliato poteva diventare un BIC valido ma sbagliato (migrazione 48)
+        bic: el('input', { type: 'text', value: b.bic || '', maxlength: '40', autocapitalize: 'characters', autocomplete: 'off' }),
+        bic_swift: el('input', { type: 'text', value: b.bic_swift || '', maxlength: '40', autocapitalize: 'characters', autocomplete: 'off' }),
         numero_conto: el('input', { type: 'text', value: b.numero_conto || '', maxlength: '20', inputmode: 'numeric', autocomplete: 'off' }),
         codice_banca: el('input', { type: 'text', value: b.codice_banca || '', maxlength: '11', inputmode: 'numeric', autocomplete: 'off',
           placeholder: p.societa === 'US' ? '123456789' : '12-34-56' }),
@@ -1997,7 +1999,8 @@
         } },
           el('div', { class: 'modulo', style: 'margin-top:10px' },
             campo(T.banca_intestatario, f.intestatario), campo(T.banca_nome, f.banca),
-            campo(T.banca_iban, f.iban, null, 'largo'), campo(T.banca_bic, f.bic),
+            campo(T.banca_iban, f.iban, null, 'largo'), campo(T.banca_bic, f.bic, T.banca_bic_aiuto),
+            campo(T.banca_swift, f.bic_swift, T.banca_swift_aiuto),
             campo(T.banca_conto, f.numero_conto), campo(etCodice, f.codice_banca)),
           b.aggiornato_il ? el('p', { class: 'spiega' }, `${T.banca_aggiornate} ${data(b.aggiornato_il.slice(0, 10))}. ${T.banca_togli_aiuto}`) : null,
           el('div', { class: 'azioni-modulo' }, el('button', { class: 'btn primary', type: 'submit' }, T.salva_btn), msg)));
