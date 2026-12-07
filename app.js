@@ -2611,11 +2611,13 @@
           try { await rpc('rtw_togli', { cid: c.id }); avviso(T.salvato); dopo(); } catch (x) { errore(x); }
         }, 'neg') : null)));
     box.append(tabella([T.rtw_data, T.rtw_tipo, T.rtw_esito, T.rtw_chi, ''], righe, T.rtw_nessuno));
-    if (s.gestisci) box.append(moduloControllo(s.persona.id, docs, dopo));
+    const i = s.identita || {};
+    if (s.gestisci) box.append(moduloControllo(s.persona.id, docs, dopo, i.nazionalita || i.passaporto_paese));
     return box;
   }
   // nuovo controllo: la prova si carica qui (categoria «diritto_lavoro») oppure si sceglie tra i documenti già caricati
-  function moduloControllo(pid, docs, dopo) {
+  // naz: nazionalità (o, se manca, paese del passaporto) per precompilare il caso dei cittadini britannici e irlandesi
+  function moduloControllo(pid, docs, dopo, naz) {
     const il = el('input', { type: 'date', value: oggi(), max: oggi(), required: true });
     const tipo = el('select', {}, ['online', 'manuale', 'idvt', 'ecs'].map(v => el('option', { value: v }, T['rtw_tipo_' + v])));
     const esito = el('select', {}, ['limitato', 'illimitato'].map(v => el('option', { value: v }, T['rtw_esito_' + v])));
@@ -2642,6 +2644,9 @@
       foto.required = tipo.value === 'online';
       campoFile.hidden = !!prova.value;
     };
+    // britannici e irlandesi (lista A): passaporto anche scaduto, diritto senza scadenza, il controllo non si rifà mai
+    const listaA = ['GB', 'IE'].includes(naz);
+    if (listaA) { tipo.value = 'manuale'; esito.value = 'illimitato'; }
     [tipo, esito, prova].forEach(x => x.addEventListener('change', aggiorna));
     aggiorna();
     return el('form', { onsubmit: async e => {
@@ -2676,6 +2681,7 @@
       } finally { invia.disabled = false; }
     } },
       el('h4', { style: 'margin-top:16px' }, T.rtw_nuovo),
+      listaA ? el('p', { class: 'spiega' }, T.rtw_lista_a(naz)) : null,
       el('div', { class: 'modulo', style: 'margin-top:8px' },
         campo(T.rtw_data, il), campo(T.rtw_tipo, tipo), campo(T.rtw_esito, esito, T.rtw_aiuto_ecs), campo(T.rtw_valido_al, fino),
         campo(T.rtw_foto, foto), campo(T.rtw_chi, chi, T.rtw_chi_aiuto), campo(T.rtw_prova, prova), campoFile,
