@@ -1960,6 +1960,52 @@
   }
   function escPannello(e) { if (e.key === 'Escape') chiudiPannello(); }
 
+  // coordinate bancarie per i pagamenti (migrazione 47): IBAN e BIC, oppure numero di conto con sort code
+  // (Regno Unito) o routing number (Stati Uniti). Il database ricontrolla tutto, cifre di controllo comprese.
+  function cardBanca(p) {
+    const box = el('div', { class: 'card' }, el('h3', {}, T.banca_titolo), el('p', { class: 'carica' }, T.carico));
+    const disegna = async () => {
+      let d;
+      try { d = await rpc('banca_leggi', { pid: p.id }); } catch (e) { box.lastChild.textContent = T.carica_errore; return; }
+      const b = d.banca || {};
+      const etCodice = p.societa === 'UK' ? T.banca_codice_uk : p.societa === 'US' ? T.banca_codice_us : T.banca_codice;
+      if (!d.gestisci) {
+        metti(box, el('h3', {}, T.banca_titolo), tabellaLettura([[T.banca_intestatario, b.intestatario], [T.banca_nome, b.banca],
+          [T.banca_iban, b.iban], [T.banca_bic, b.bic], [T.banca_conto, b.numero_conto], [etCodice, b.codice_banca]], T.banca_nessuna));
+        return;
+      }
+      const f = {
+        intestatario: el('input', { type: 'text', value: b.intestatario || '', maxlength: '120', placeholder: `${p.nome} ${p.cognome}` }),
+        banca: el('input', { type: 'text', value: b.banca || '', maxlength: '120' }),
+        iban: el('input', { type: 'text', value: b.iban || '', maxlength: '42', autocapitalize: 'characters', autocomplete: 'off' }),
+        bic: el('input', { type: 'text', value: b.bic || '', maxlength: '11', autocapitalize: 'characters', autocomplete: 'off' }),
+        numero_conto: el('input', { type: 'text', value: b.numero_conto || '', maxlength: '20', inputmode: 'numeric', autocomplete: 'off' }),
+        codice_banca: el('input', { type: 'text', value: b.codice_banca || '', maxlength: '11', inputmode: 'numeric', autocomplete: 'off',
+          placeholder: p.societa === 'US' ? '123456789' : '12-34-56' }),
+      };
+      const msg = el('p', { class: 'msg', role: 'status' });
+      metti(box, el('h3', {}, T.banca_titolo),
+        el('p', { class: 'spiega' }, T.banca_spiega),
+        el('form', { onsubmit: async e => {
+          e.preventDefault();
+          msg.textContent = T.verifico; msg.className = 'msg';
+          try {
+            await rpc('banca_salva', { pid: p.id, dati: Object.fromEntries(Object.entries(f).map(([k, i]) => [k, i.value])) });
+            avviso(T.salvato);
+            disegna();
+          } catch (x) { msg.textContent = messaggioErrore(x); msg.className = 'msg err'; }
+        } },
+          el('div', { class: 'modulo', style: 'margin-top:10px' },
+            campo(T.banca_intestatario, f.intestatario), campo(T.banca_nome, f.banca),
+            campo(T.banca_iban, f.iban, null, 'largo'), campo(T.banca_bic, f.bic),
+            campo(T.banca_conto, f.numero_conto), campo(etCodice, f.codice_banca)),
+          b.aggiornato_il ? el('p', { class: 'spiega' }, `${T.banca_aggiornate} ${data(b.aggiornato_il.slice(0, 10))}. ${T.banca_togli_aiuto}`) : null,
+          el('div', { class: 'azioni-modulo' }, el('button', { class: 'btn primary', type: 'submit' }, T.salva_btn), msg)));
+    };
+    disegna();
+    return box;
+  }
+
   async function apriScheda(p) {
     chiudiPannello();
     const nuova = !p;
@@ -2117,6 +2163,8 @@
           } finally { ev.target.disabled = false; }
         } }, T.invita), esitoInvito) : null));
 
+    // --- coordinate bancarie (migrazione 47): solo l'ufficio del personale della società
+    if (modifica && (p.dipendente || p.collaboratore)) corpo.append(cardBanca(p));
     // --- timbratura da remoto (migrazione 35)
     if (p.dipendente || p.collaboratore) corpo.append(cardTimbraturaScheda(p, modifica));
     // --- saldi (solo dipendenti) oppure indisponibilità comunicate (collaboratori esterni)
