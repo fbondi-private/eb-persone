@@ -64,7 +64,7 @@ window.GUIDA_SPONSOR = {
           'Cambio della sede di lavoro abituale: un\'altra sede o un cliente non indicati nel CoS, il lavoro da remoto permanente. Il lavoro ibrido e gli spostamenti di un giorno non si comunicano.',
           'Il sospetto che il lavoratore violi le condizioni del visto: appena ragionevolmente possibile.',
         ],
-        app: 'Oggi l\'applicativo avvisa del mancato inizio (dalla data prevista più 28 giorni). Nella fase 2 arriveranno i contatori delle assenze (10 giorni di fila, 4 settimane nell\'anno) e il registro delle comunicazioni all\'Home Office, con le scadenze in giorni lavorativi.',
+        app: 'Nella pagina Sponsorship, «Comunicazioni all\'Home Office» elenca quello che va comunicato con il termine in giorni lavorativi (festività comprese). L\'applicativo trova da sé il mancato inizio, l\'assenza non autorizzata oltre 10 giorni lavorativi di fila, le assenze senza paga o a paga ridotta oltre 4 settimane nell\'anno e la fine della sponsorizzazione o del rapporto (negli ultimi 180 giorni), e mette tra le cose da fare i cambi di mansione, codice SOC, sede e gli stipendi ridotti salvati nella scheda. Il resto (sospetta violazione, cambi della società o delle persone chiave) si aggiunge a mano. Dopo averla fatta nello SMS, ogni comunicazione si registra con data, riferimento e ricevuta, oppure si segna perché non era dovuta. Nella scheda del lavoratore ci sono i contatori e la paga di ogni assenza: un\'assenza senza paga indicata non entra nel conteggio e la pagina lo segnala.',
         f: 'Part 2 S3.15–S3.21, S4.19–S4.30; Part 3 C1.13–C1.26, C1.46' },
       { t: '5. Stipendio e costi',
         l: [
@@ -73,7 +73,7 @@ window.GUIDA_SPONSOR = {
           'Il lavoratore non deve pagare, nemmeno in parte o con trattenute successive, il costo del CoS, la Immigration Skills Charge o il costo della licenza: è un motivo di revoca.',
           'L\'Home Office controlla con l\'HMRC: uno stipendio sotto quello del CoS senza un motivo ammesso e senza comunicarlo porta alla revoca.',
         ],
-        app: 'Lo stipendio del CoS sta nella scheda di sponsorizzazione; buste paga e prove di pagamento sono nella lista dei documenti richiesti.',
+        app: 'Lo stipendio del CoS sta nella scheda di sponsorizzazione: se lo riduci, la comunicazione finisce tra quelle da fare. Buste paga e prove di pagamento sono nella lista dei documenti richiesti.',
         f: 'Part 2 S2.13–S2.16, S4.1–S4.18; Part 3 Annex C1 (aa), Annex C2 (q, cc, dd)' },
       { t: '6. Le ispezioni',
         l: [
@@ -157,7 +157,7 @@ window.GUIDA_SPONSOR = {
           'Change of normal work location: another site or a client not on the CoS, permanent remote working. Hybrid working and one-day moves are not reported.',
           'Suspicion that the worker is breaching their visa conditions: as soon as reasonably practicable.',
         ],
-        app: 'Today the application warns about workers who have not started (from the planned date plus 28 days). Phase 2 will add absence counters (10 days in a row, 4 weeks in the year) and a log of reports to the Home Office, with deadlines in working days.',
+        app: 'On the Sponsorship page, «Reports to the Home Office» lists what must be reported, with the deadline in working days (bank holidays included). The application finds by itself workers who have not started, unauthorised absence over 10 working days in a row, unpaid or reduced-pay absence over 4 weeks in the year and the end of sponsorship or employment (in the last 180 days), and adds to the list the changes of job, SOC code, work location and the salary reductions saved in the record. Anything else (suspected breach, changes to the company or key personnel) is added by hand. Once made in the SMS, each report is recorded with its date, reference and receipt, or marked with the reason it was not required. The worker\'s record shows the counters and the pay for each absence: an absence with no pay recorded is not counted and the page flags it.',
         f: 'Part 2 S3.15–S3.21, S4.19–S4.30; Part 3 C1.13–C1.26, C1.46' },
       { t: '5. Pay and costs',
         l: [
@@ -166,7 +166,7 @@ window.GUIDA_SPONSOR = {
           'The worker must not pay, even in part or through later deductions, the CoS fee, the Immigration Skills Charge or the licence fee: it is a ground for revocation.',
           'The Home Office checks with HMRC: pay below the CoS level without a permitted reason and without reporting it leads to revocation.',
         ],
-        app: 'The CoS salary is in the sponsorship record; payslips and payment evidence are in the list of required documents.',
+        app: 'The CoS salary is in the sponsorship record: if you reduce it, the report is added to the ones to make. Payslips and payment evidence are in the list of required documents.',
         f: 'Part 2 S2.13–S2.16, S4.1–S4.18; Part 3 Annex C1 (aa), Annex C2 (q, cc, dd)' },
       { t: '6. Compliance checks',
         l: [

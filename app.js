@@ -2363,7 +2363,8 @@
   // Per la società con la sponsor licence (Eduversal Ltd): l'ufficio personale e il ruolo «sponsor» (il Level 1
   // user) tengono i dati del visto, i controlli del diritto al lavoro, i recapiti con lo storico e i documenti
   // dell'Appendix D; la persona vede i suoi in «I miei dati». Le comunicazioni all'Home Office si fanno a mano nel
-  // Sponsor Management System: qui ci sono gli avvisi e la guida agli obblighi. Chiesto da Franco il 6/12/2026.
+  // Sponsor Management System: qui ci sono gli avvisi, il registro delle comunicazioni (fase 2, migrazioni 42-43) e la
+  // guida agli obblighi. Chiesto da Franco il 6/12/2026.
   const LIVELLO_STATO = { scaduto: 'rifiutata', rosso: 'rifiutata', arancio: 'richiesta', giallo: 'info' };
   const VISTI = ['skilled_worker', 'senior_specialist', 'scale_up', 'altro'];
   // [chiave, testo, tipo del campo, attributi, classe]
@@ -2396,7 +2397,7 @@
   const nomeVoce = v => T['voce_' + v] || v;
 
   async function vistaSponsor(main) {
-    const [scad, elenco] = await Promise.all([rpc('sponsor_scadenze'), rpc('sponsor_elenco')]);
+    const [scad, elenco, uk] = await Promise.all([rpc('sponsor_scadenze'), rpc('sponsor_elenco'), rpc('ukvi_elenco')]);
     const apri = (pid, testo) => el('button', { class: 'btn link', type: 'button', onclick: () => apriSponsor(pid) }, testo);
     const righeScad = scad.map(s => el('tr', {},
       el('td', {}, apri(s.persona_id, s.persona)),
@@ -2425,6 +2426,7 @@
         el('div', {}, el('h1', {}, T.sez_sponsor), el('p', { class: 'spiega' }, T.sp_spiega)),
         el('div', { class: 'strumenti' },
           el('button', { class: 'btn', type: 'button', onclick: () => { location.hash = 'obblighi'; } }, T.sp_guida))),
+      cardUkvi(uk, () => mostraSezione()),
       el('div', { class: 'card' }, el('h2', {}, T.sp_scadenze),
         tabella([T.persona, T.sp_cosa, T.sp_quando, ''], righeScad, T.sp_nessuna_scadenza)),
       el('div', { class: 'card' }, el('h2', {}, T.sp_lavoratori),
@@ -2448,6 +2450,7 @@
       metti(corpo,
         s.gestisci ? null : el('p', { class: 'spiega' }, T.sp_sola_lettura),
         boxSponsorizzazione(s, disegna),
+        boxUkvi(s, disegna),
         boxPassaporto(s, disegna),
         boxControlli(s, docs, disegna),
         boxRecapiti(s, disegna),
@@ -2494,7 +2497,12 @@
       const dati = {};
       for (const k of Object.keys(ctl)) dati[k] = ctl[k].value === '' ? null : ctl[k].value;
       invia.disabled = true;
-      try { await rpc('sponsorizzazione_salva', { pid, dati, sid: z.id || null }); avviso(T.salvato); dopo(); }
+      try {
+        const r = await rpc('sponsorizzazione_salva', { pid, dati, sid: z.id || null });
+        // una variazione da comunicare (mansione, sede, stipendio più basso) finisce tra le comunicazioni da fare
+        avviso(r && r.comunicazioni ? T.ukvi_variazioni(r.comunicazioni) : T.salvato);
+        dopo();
+      }
       catch (x) { msg.textContent = messaggioErrore(x); msg.className = 'msg err'; }
       finally { invia.disabled = false; }
     } }, el('div', { class: 'modulo' }, campi), el('div', { class: 'azioni-modulo' }, invia, msg));
@@ -2663,6 +2671,234 @@
         dipendente: true, gestisci: true }], dopo, { categorie: CAT_SPONSOR }));
     }
     return box;
+  }
+
+  // ----- comunicazioni all'Home Office (migrazioni 42-43, fase 2)
+  // L'applicativo trova i fatti da comunicare (mancato inizio, assenze, fine) e mette tra le cose da fare le variazioni
+  // salvate su una sponsorizzazione in corso; la comunicazione si fa a mano nello SMS e qui si registra (data,
+  // riferimento, ricevuta) oppure si segna che non era dovuta. Il termine lo calcola il database in giorni lavorativi.
+  const MOTIVI_UKVI = ['mancato_inizio', 'assenza_non_autorizzata', 'assenza_non_retribuita', 'fine_sponsorizzazione',
+    'cambio_mansione', 'cambio_stipendio', 'cambio_sede', 'violazione', 'altro'];
+  const nomeMotivo = m => T['ukvi_m_' + m] || m;
+  const laSocieta = id => T.ukvi_la_societa((societa.find(x => x.id === id) || {}).nome || id);
+  // la riga sotto il motivo: i dettagli scritti o quello che ha trovato l'applicativo
+  const infoUkvi = v => {
+    const i = v.info || {};
+    return v.dettagli || (i.previsto ? T.ukvi_info_previsto(data(i.previsto))
+      : i.dal ? T.ukvi_info_dal(data(i.dal))
+      : i.anno ? T.ukvi_info_anno(i.anno, i.soglia)
+      : i.motivo_fine || null);
+  };
+  const scadenzaUkvi = v => [data(v.scade_il), el('span', { class: 'sotto' },
+    el('span', { class: 'stato ' + (LIVELLO_STATO[v.livello] || 'info') }, T.sp_giorni(v.giorni)))];
+  const righeDaFare = (elenco, chi, registra) => elenco.map(v => el('tr', {},
+    chi ? el('td', {}, chi(v)) : null,
+    el('td', {}, nomeMotivo(v.motivo), infoUkvi(v) ? el('span', { class: 'sotto' }, infoUkvi(v)) : null),
+    el('td', {}, data(v.evento_il)),
+    el('td', {}, scadenzaUkvi(v)),
+    el('td', { class: 'azioni' }, el('button', { class: 'btn piccolo', type: 'button', onclick: () => registra(v) }, T.ukvi_registra))));
+  const esitoUkvi = c => c.stato === 'inviata'
+    ? [el('span', { class: 'stato approvata' }, T.ukvi_inviata_il(data(c.inviata_il))),
+       ...(c.in_ritardo ? [' ', el('span', { class: 'stato rifiutata' }, T.ukvi_in_ritardo)] : []),
+       el('span', { class: 'sotto' }, [c.riferimento, c.inviata_da].filter(Boolean).join(' · '))]
+    : [el('span', { class: 'stato annullata' }, T.ukvi_non_dovuta), el('span', { class: 'sotto' }, c.perche_no || '')];
+  const righeRegistro = (elenco, chi, modifica, dopo) => elenco.map(c => el('tr', {},
+    chi ? el('td', {}, chi(c)) : null,
+    el('td', {}, nomeMotivo(c.motivo), c.dettagli ? el('span', { class: 'sotto' }, c.dettagli) : null),
+    el('td', {}, data(c.evento_il), el('span', { class: 'sotto' }, T.ukvi_entro(data(c.scade_il)))),
+    el('td', {}, esitoUkvi(c)),
+    el('td', { class: 'azioni' },
+      c.documento ? el('button', { class: 'btn piccolo', type: 'button', onclick: () => apriDocumento(c.documento) }, T.ukvi_ricevuta) : null,
+      el('button', { class: 'btn piccolo', type: 'button', onclick: () => modifica(c) }, T.modifica),
+      conConferma(T.togli, T.ukvi_conferma_togli, async () => {
+        try { await rpc('ukvi_togli', { cid: c.id }); avviso(T.salvato); dopo(); } catch (x) { errore(x); }
+      }, 'neg'))));
+
+  // la pagina «Sponsorship»: tutte le comunicazioni da fare, le assenze senza paga indicata, il registro
+  function cardUkvi(uk, dopo) {
+    const zona = el('div', {});
+    const apri = (pid, testo) => el('button', { class: 'btn link', type: 'button', onclick: () => apriSponsor(pid) }, testo);
+    const modulo = v => {
+      metti(zona, moduloUkvi(v, { persone: uk.persone, societa: uk.societa, dopo, annulla: () => metti(zona) }));
+      zona.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    };
+    const chi = v => (v.persona_id ? apri(v.persona_id, v.persona) : laSocieta(v.societa_id || v.societa));
+    return el('div', { class: 'card' },
+      el('h2', {}, T.ukvi_titolo), el('p', { class: 'spiega' }, T.ukvi_spiega),
+      uk.senza_paga.length ? el('p', { class: 'attenzione' }, T.ukvi_senza_paga + ' ',
+        uk.senza_paga.flatMap((x, k) => [k ? ', ' : '', apri(x.persona_id, x.persona), ` (${x.n})`])) : null,
+      tabella([T.persona, T.sp_cosa, T.ukvi_fatto_il, T.ukvi_scade, ''], righeDaFare(uk.da_fare, chi, modulo), T.ukvi_niente),
+      el('div', { class: 'azioni-modulo' },
+        el('button', { class: 'btn', type: 'button', onclick: () => modulo({}) }, T.ukvi_nuova)),
+      zona,
+      uk.registro.length ? el('details', {}, el('summary', {}, T.ukvi_registro_n(uk.registro.length)),
+        tabella([T.persona, T.sp_cosa, T.ukvi_fatto_il, T.ukvi_esito, ''], righeRegistro(uk.registro, chi, modulo, dopo))) : null);
+  }
+
+  // la scheda del lavoratore: contatori, assenze con la paga, comunicazioni sue
+  function boxUkvi(s, dopo) {
+    if (!s.contatori) return null;
+    const k = s.contatori, cm = s.comunicazioni;
+    const zona = el('div', {});
+    const persone = [{ id: s.persona.id, nome: s.persona.nome, cognome: s.persona.cognome }];
+    const modulo = v => {
+      metti(zona, moduloUkvi(Object.assign({ persona_id: s.persona.id }, v), { persone, societa: [], dopo, annulla: () => metti(zona) }));
+      zona.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    };
+    const tessera = (etichetta, valore, su, nota, allarme) => el('div', { class: 'saldo' },
+      el('div', { class: 'etichetta' }, etichetta),
+      el('div', { class: 'valore' + (allarme ? ' attenzione' : '') }, valore, su != null ? el('small', {}, '/ ' + su) : null),
+      nota ? el('div', { class: 'nota' }, nota) : null);
+    const righeAss = s.assenze.map(a => {
+      const sel = el('select', { class: 'filtro', 'aria-label': T.ukvi_paga },
+        el('option', { value: '' }, T.ukvi_paga_non_indicata),
+        ['piena', 'ridotta', 'nessuna'].map(v => el('option', { value: v, selected: a.paga === v }, T['ukvi_paga_' + v])));
+      sel.addEventListener('change', async () => {
+        sel.disabled = true;
+        try { await rpc('assenza_paga', { rid: a.id, quale: sel.value || null }); avviso(T.salvato); dopo(); }
+        catch (x) { errore(x); sel.disabled = false; }
+      });
+      return el('tr', {},
+        el('td', {}, a.dal === a.al ? data(a.dal) : `${data(a.dal)} – ${data(a.al)}`),
+        el('td', {}, a.tipo),
+        el('td', {}, num(a.giorni), a.mezza_giornata ? ' (½)' : '', a.ore ? ` (${num(a.ore)} h)` : ''),
+        el('td', {}, sel, a.paga ? null : el('span', { class: 'sotto attenzione' }, T.ukvi_paga_manca)));
+    });
+    return el('div', { class: 'card' },
+      el('h3', {}, T.ukvi_sez), el('p', { class: 'spiega' }, T.ukvi_sez_spiega),
+      el('div', { class: 'griglia-saldi' },
+        tessera(T.ukvi_c_retribuite(k.anno), num(k.non_retribuite), k.soglia,
+          k.previste ? T.ukvi_c_previste(num(k.previste)) : T.ukvi_c_soglia, k.non_retribuite > k.soglia),
+        tessera(T.ukvi_c_fila, k.di_fila_ora, 10, T.ukvi_c_fila_max(k.di_fila_max), k.di_fila_ora > 10),
+        k.senza_paga ? tessera(T.ukvi_c_senza_paga, k.senza_paga, null, T.ukvi_c_senza_paga_nota, true) : null),
+      el('h4', {}, T.ukvi_da_fare),
+      tabella([T.sp_cosa, T.ukvi_fatto_il, T.ukvi_scade, ''], righeDaFare(cm.da_fare, null, modulo), T.ukvi_niente),
+      el('div', { class: 'azioni-modulo' },
+        el('button', { class: 'btn', type: 'button', onclick: () => modulo({}) }, T.ukvi_nuova)),
+      zona,
+      el('h4', { style: 'margin-top:16px' }, T.ukvi_assenze),
+      el('p', { class: 'spiega' }, T.ukvi_assenze_spiega),
+      tabella([T.ukvi_periodo, T.ukvi_tipo, T.ukvi_giorni, T.ukvi_paga], righeAss, T.ukvi_nessuna_assenza),
+      cm.registro.length ? el('details', {}, el('summary', {}, T.ukvi_registro_n(cm.registro.length)),
+        tabella([T.sp_cosa, T.ukvi_fatto_il, T.ukvi_esito, ''], righeRegistro(cm.registro, null, modulo, dopo))) : null);
+  }
+
+  // registrare una comunicazione: un fatto trovato (chiave), una riga da fare o del registro (id), una nuova ({})
+  function moduloUkvi(v, opz) {
+    const nuova = !v.id && !v.chiave;
+    const pidFisso = v.persona_id || null;
+    const chi = el('select', { required: true },
+      nuova && !pidFisso && opz.persone.length + opz.societa.length > 1 ? el('option', { value: '' }, '–') : null,
+      opz.persone.map(p => el('option', { value: p.id, selected: p.id === pidFisso }, `${p.cognome} ${p.nome}`)),
+      pidFisso ? null : opz.societa.map(sc => el('option', { value: 'soc:' + sc }, laSocieta(sc))));
+    const mot = el('select', { required: true });
+    const ev = el('input', { type: 'date', value: v.evento_il || oggi(), required: true });
+    const esito = el('select', {}, ['da_fare', 'inviata', 'non_dovuta'].map(x =>
+      el('option', { value: x, selected: x === (v.stato && v.stato !== 'da_fare' ? v.stato : nuova ? 'da_fare' : 'inviata') }, T['ukvi_esito_' + x])));
+    const il = el('input', { type: 'date', value: v.inviata_il || oggi(), max: oggi() });
+    const rif = el('input', { type: 'text', value: v.riferimento || '', maxlength: '60' });
+    const da = el('input', { type: 'text', value: v.inviata_da || '', maxlength: '120',
+      placeholder: profilo.persona ? [profilo.persona.nome, profilo.persona.cognome].join(' ') : '' });
+    const perche = el('textarea', { maxlength: '500' }); perche.value = v.perche_no || '';
+    const det = el('textarea', { maxlength: '1000' }); det.value = v.dettagli || '';
+    const ricevuta = el('select', {}, el('option', { value: '' }, T.ukvi_ricevuta_nessuna),
+      el('option', { value: 'nuovo' }, T.rtw_prova_nuova),
+      v.documento ? el('option', { value: v.documento.id, selected: true }, v.documento.titolo) : null);
+    const file = el('input', { type: 'file', accept: 'application/pdf,image/jpeg,image/png' });
+    const aiutoDet = el('span', { class: 'aiuto' });
+    const cChi = campo(T.persona, chi), cMot = campo(T.sp_cosa, mot), cEv = campo(T.ukvi_fatto_il, ev, T.ukvi_fatto_aiuto);
+    const cIl = campo(T.ukvi_inviata_il_campo, il), cRif = campo(T.ukvi_riferimento, rif, T.ukvi_riferimento_aiuto);
+    const cDa = campo(T.ukvi_inviata_da, da, T.rtw_chi_aiuto), cRic = campo(T.ukvi_ricevuta, ricevuta);
+    const cFile = campo(T.rtw_file, file, T.rtw_file_aiuto, 'largo');
+    const cPerche = campo(T.ukvi_perche_no, perche, T.ukvi_perche_no_aiuto, 'largo');
+    const cDet = el('label', { class: 'campo largo' }, T.ukvi_dettagli, det, aiutoDet);
+    const pid = () => (!nuova ? v.persona_id || null : chi.value && !chi.value.startsWith('soc:') ? chi.value : null);
+    // il motivo: per la società solo «società» o «altro»; per una persona tutti gli altri
+    const motivi = () => {
+      const prima = mot.value;
+      metti(mot, (pid() ? MOTIVI_UKVI : ['societa', 'altro']).map(m => el('option', { value: m }, nomeMotivo(m))));
+      if ([...mot.options].some(o => o.value === prima)) mot.value = prima;
+    };
+    // le ricevute già caricate (Visto e immigrazione) della persona
+    const ricevute = async () => {
+      const p = pid();
+      [...ricevuta.options].filter(o => o.dataset.gia).forEach(o => o.remove());
+      if (!p) return;
+      try {
+        const docs = await rpc('documenti_elenco', { pid: p });
+        if (p !== pid()) return;
+        docs.filter(d => d.persona_id === p && d.categoria === 'immigrazione' && !(v.documento && v.documento.id === d.id))
+          .forEach(d => { const o = el('option', { value: d.id }, `${d.titolo} · ${data(d.caricato_il)}`); o.dataset.gia = '1'; ricevuta.append(o); });
+      } catch (x) { /* resta la scelta di caricarla ora */ }
+    };
+    const aggiorna = () => {
+      const m = nuova ? mot.value : v.motivo, st = esito.value;
+      cChi.hidden = !nuova || !!pidFisso; cMot.hidden = !nuova;
+      // la data del fatto si scrive solo per le comunicazioni a mano
+      cEv.hidden = !(nuova || (v.id && !v.chiave));
+      [cIl, cRif, cDa].forEach(c => { c.hidden = st !== 'inviata'; });
+      cRic.hidden = st !== 'inviata' || !pid();
+      cFile.hidden = cRic.hidden || ricevuta.value !== 'nuovo';
+      cPerche.hidden = st !== 'non_dovuta';
+      il.required = st === 'inviata'; perche.required = st === 'non_dovuta';
+      aiutoDet.textContent = T['ukvi_cosa_' + m] || '';
+    };
+    chi.addEventListener('change', () => { motivi(); ricevute(); aggiorna(); });
+    [mot, esito, ricevuta].forEach(x => x.addEventListener('change', aggiorna));
+    motivi(); ricevute(); aggiorna();
+    const msg = el('p', { class: 'msg', role: 'status' });
+    const invia = el('button', { class: 'btn primary', type: 'submit' }, T.salva_btn);
+    return el('form', { onsubmit: async e => {
+      e.preventDefault();
+      const st = esito.value, p = pid(), fl = file.files[0], carica = st === 'inviata' && p && ricevuta.value === 'nuovo';
+      if (carica && !fl) { msg.textContent = T.ukvi_manca_file; msg.className = 'msg err'; return; }
+      if (carica && fl.size > 10 * 1024 * 1024) { msg.textContent = T.file_troppo; msg.className = 'msg err'; return; }
+      if (carica && !['application/pdf', 'image/jpeg', 'image/png'].includes(fl.type)) { msg.textContent = T.file_tipo; msg.className = 'msg err'; return; }
+      const dati = { stato: st, dettagli: det.value.trim() || null };
+      if (nuova) {
+        if (p) dati.persona_id = p; else dati.societa = chi.value.slice(4);
+        dati.motivo = mot.value; dati.evento_il = ev.value;
+      } else if (!v.id) {
+        dati.persona_id = v.persona_id; dati.chiave = v.chiave;
+      } else if (!v.chiave) {
+        dati.evento_il = ev.value;
+      }
+      if (st === 'inviata') Object.assign(dati, { inviata_il: il.value, riferimento: rif.value.trim() || null, inviata_da: da.value.trim() || null });
+      if (st === 'non_dovuta') dati.perche_no = perche.value.trim();
+      invia.disabled = true;
+      msg.textContent = T.verifico; msg.className = 'msg';
+      let doc = st === 'inviata' && p && ricevuta.value !== 'nuovo' ? ricevuta.value || null : null, percorso = null;
+      try {
+        if (carica) {
+          const est = { 'application/pdf': 'pdf', 'image/jpeg': 'jpg', 'image/png': 'png' }[fl.type];
+          const caso = Array.from(crypto.getRandomValues(new Uint8Array(4)), b => b.toString(16).padStart(2, '0')).join('');
+          percorso = `${p}/${il.value.slice(0, 7)}-immigrazione-${caso}.${est}`;
+          const { error } = await sb.storage.from(C.BUCKET).upload(percorso, fl, { contentType: fl.type, upsert: false });
+          if (error) throw error;
+          doc = await rpc('registra_documento', { pid: p, categoria_doc: 'immigrazione',
+            titolo_doc: T.ukvi_titolo_ricevuta(nomeMotivo(nuova ? mot.value : v.motivo), data(il.value)),
+            percorso_file: percorso, mese_doc: null, visibile: false, presa_visione: false });
+        }
+        dati.documento_id = doc;
+        await rpc('ukvi_registra', { dati, cid: v.id || null });
+        avviso(T.salvato);
+        opz.dopo();
+      } catch (x) {
+        // la ricevuta appena caricata non resta senza comunicazione
+        if (percorso) {
+          await sb.storage.from(C.BUCKET).remove([percorso]).catch(() => {});
+          if (doc) await rpc('togli_documento', { doc }).catch(() => {});
+        }
+        msg.textContent = messaggioErrore(x); msg.className = 'msg err';
+      } finally { invia.disabled = false; }
+    } },
+      el('h4', { style: 'margin-top:16px' }, nuova ? T.ukvi_nuova
+        : `${nomeMotivo(v.motivo)}${v.persona ? ' · ' + v.persona : ''} · ${data(v.evento_il)}`),
+      nuova ? el('p', { class: 'spiega' }, T.ukvi_nuova_spiega) : null,
+      el('div', { class: 'modulo', style: 'margin-top:8px' },
+        cChi, cMot, cEv, campo(T.ukvi_esito, esito), cIl, cRif, cDa, cRic, cFile, cPerche, cDet),
+      el('div', { class: 'azioni-modulo' }, invia,
+        el('button', { class: 'btn', type: 'button', onclick: opz.annulla }, T.annulla), msg));
   }
 
   // ----- I miei dati (dipendenti della società sponsor): recapiti da aggiornare, il resto in sola lettura
