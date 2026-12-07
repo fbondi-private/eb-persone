@@ -2750,8 +2750,9 @@
       el('div', { class: 'valore' + (allarme ? ' attenzione' : '') }, valore, su != null ? el('small', {}, '/ ' + su) : null),
       nota ? el('div', { class: 'nota' }, nota) : null);
     const righeAss = s.assenze.map(a => {
+      // se il tipo ha già una paga (Unpaid leave: nessuna) non c'è «da indicare»: si cambia solo per eccezione
       const sel = el('select', { class: 'filtro', 'aria-label': T.ukvi_paga },
-        el('option', { value: '' }, T.ukvi_paga_non_indicata),
+        a.paga_tipo ? null : el('option', { value: '' }, T.ukvi_paga_non_indicata),
         ['piena', 'ridotta', 'nessuna'].map(v => el('option', { value: v, selected: a.paga === v }, T['ukvi_paga_' + v])));
       sel.addEventListener('change', async () => {
         sel.disabled = true;
@@ -2760,7 +2761,7 @@
       });
       return el('tr', {},
         el('td', {}, a.dal === a.al ? data(a.dal) : `${data(a.dal)} – ${data(a.al)}`),
-        el('td', {}, a.tipo),
+        el('td', {}, nomeTipo(a.tipo_id, a.tipo)),
         el('td', {}, num(a.giorni), a.mezza_giornata ? ' (½)' : '', a.ore ? ` (${num(a.ore)} h)` : ''),
         el('td', {}, sel, a.paga ? null : el('span', { class: 'sotto attenzione' }, T.ukvi_paga_manca)));
     });
