@@ -4901,6 +4901,14 @@
         a.push(['', diversa(soldi(l.totale, l.valuta || n.valuta))]);
       }
       if (l && l.leggibile && l.data && f.data.value && f.data.value !== l.data) a.push(['', diversa(data(l.data))]);
+      // come hr._avvisi_spesa (migrazione 49): a più di 60 giorni da tutte le altre spese della nota, di solito
+      // giorno e mese scambiati
+      const altre = (n.spese || []).filter(x => x.id !== s.id && x.data).map(x => x.data);
+      if (f.data.value && altre.length) {
+        const gg = d => Math.abs(Date.parse(d) - Date.parse(f.data.value)) / 864e5;
+        const vicina = altre.reduce((x, y) => (gg(y) < gg(x) ? y : x));
+        if (gg(vicina) > 60) a.push(['', T.data_lontana_spiega(data(vicina))]);
+      }
       // i conti tornano in uno dei due modi: imponibili diversi per aliquota (IVA europea), oppure più imposte
       // sulla stessa base (Stati Uniti: lo stesso imponibile ripetuto si conta una volta); più la parte esente
       const complete = piene();
