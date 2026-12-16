@@ -285,6 +285,8 @@
     { id: 'assenze', area: 'mio', t: 'sez_assenze', se: dipendente, vista: vistaAssenze },
     // calendario per tutti, dipendenti e collaboratori (Franco, 16/12/2026), con le trasferte (migrazione 50)
     { id: 'colleghi', area: 'mio', t: 'sez_colleghi', se: () => dipendente() || collaboratore(), vista: vistaColleghi },
+    // le proprie trasferte (migrazione 50) in una pagina loro, come «Le mie assenze» (Franco, 16/12/2026)
+    { id: 'trasferte', area: 'mio', t: 'sez_trasferte', se: () => dipendente() || collaboratore(), vista: vistaTrasferte },
     { id: 'disponibilita', area: 'mio', t: 'sez_disponibilita', se: collaboratore, vista: vistaDisponibilita },
     { id: 'documenti', area: 'mio', t: 'sez_documenti', se: () => dipendente() || collaboratore(), vista: vistaDocumenti },
     // le proprie ore: non per chi le ha nascoste dall'ufficio (SA di norma, migrazione 50)
@@ -564,7 +566,9 @@
       cProt.hidden = t.giustificativo !== 'protocollo_inps';
       aiuto.textContent = t.solo_ufficio ? T.solo_ufficio_aiuto
         : t.giustificativo === 'certificato' ? T.certificato_aiuto
-        : t.giustificativo === 'fit_note' ? T.fit_note_aiuto : '';
+        : t.giustificativo === 'fit_note' ? T.fit_note_aiuto
+        : t.max_giorni != null || t.max_giorni_anno != null ? T.massimo_aiuto(t.max_giorni != null ? num(t.max_giorni) : null,
+            t.max_giorni_anno != null ? num(t.max_giorni_anno) : null) : '';
       aiuto.hidden = !aiuto.textContent;
       anteprima();
     }
@@ -583,6 +587,14 @@
         ante.textContent = T.anteprima(quantita(a.durata, a.unita), a.unita, dopoSaldo);
         if (a.dopo != null && Number(a.dopo) < 0) {
           ante.textContent += ' · ' + T.oltre_saldo;
+          ante.className = 'anteprima attenzione';
+        }
+        // migrazione 52: giorni al massimo per richiesta e nell'anno (permessi della SA)
+        if (a.massimo != null && Number(a.durata) > Number(a.massimo)) {
+          ante.textContent += ' · ' + T.oltre_massimo_ante(num(a.massimo));
+          ante.className = 'anteprima attenzione';
+        } else if (a.massimo_anno != null && Number(a.usati_anno) + Number(a.durata) > Number(a.massimo_anno)) {
+          ante.textContent += ' · ' + T.oltre_anno_ante(num(a.usati_anno), num(a.massimo_anno));
           ante.className = 'anteprima attenzione';
         }
       } catch (e) { /* l'anteprima è solo un aiuto */ }
@@ -1657,11 +1669,9 @@
     if (!st.mese || (colleghi && st.mese < meseCorrente())) st.mese = meseCorrente();
     const inizio = st.mese, fine = piuGiorni(piuMesi(st.mese, 1), -1);
     // il semaforo di chi timbra (migrazione 35): lo leggono i dipendenti e l'ufficio personale; per gli altri non c'è
-    // le proprie trasferte (migrazione 50), sotto il calendario dei colleghi
-    const [d, sem, mieTrasferte] = await Promise.all([
+    const [d, sem] = await Promise.all([
       colleghi ? rpc('calendario_colleghi', { inizio, fine }).then(adattaColleghi) : rpc('calendario_assenze', { inizio, fine }),
-      rpc('semafori').catch(() => []),
-      colleghi ? rpc('trasferte_elenco') : null]);
+      rpc('semafori').catch(() => [])]);
     const semDi = {};
     for (const x of sem) semDi[x.id] = x.stato;
     const trasfDi = {};
@@ -1856,8 +1866,7 @@
           st.mese !== meseCorrente() ? el('button', { class: 'btn piccolo', type: 'button', onclick: () => vai(meseCorrente()) }, T.cal_oggi) : null)),
       el('div', { class: 'card' },
         el('label', { class: 'campo spunta cal-spunta' }, attesa, colleghi ? T.col_mostra_attesa : T.cal_mostra_attesa),
-        griglia, dettaglio),
-      mieTrasferte ? cardTrasferte(mieTrasferte) : null);
+        griglia, dettaglio));
     // dopo un aggiornamento automatico il dettaglio scelto resta aperto, se l'assenza c'è ancora
     const scelta = st.scelta && d.persone.find(x => x.id === st.scelta.pid);
     const lista = scelta ? d.assenze.filter(a => a.persona_id === scelta.id && a.dal <= st.scelta.g && a.al >= st.scelta.g &&
@@ -1882,8 +1891,9 @@
   }
 
   // le proprie trasferte (migrazione 50): solo un'informazione per i colleghi, nessuna approvazione.
-  // Dipendenti e collaboratori; date, luogo ed evento (Franco, 16/12/2026)
-  function cardTrasferte(lista) {
+  // Dipendenti e collaboratori; date, luogo ed evento; pagina «Le mie trasferte» (Franco, 16/12/2026)
+  async function vistaTrasferte(main) {
+    const lista = await rpc('trasferte_elenco');
     const dal = el('input', { type: 'date', required: true, min: oggi() });
     const al = el('input', { type: 'date', required: true, min: oggi() });
     dal.addEventListener('change', () => { al.min = dal.value; if (!al.value || al.value < dal.value) al.value = dal.value; });
@@ -1892,10 +1902,10 @@
     const msg = el('p', { class: 'msg', role: 'status' });
     const invia = el('button', { class: 'btn primary', type: 'submit' }, T.trasf_segnala);
     const oggiS = oggi();
-    return el('div', { class: 'card' },
-      el('h2', {}, T.trasf_titolo),
+    metti(main,
+      el('div', { class: 'sezione-testa' }, el('h1', {}, T.sez_trasferte)),
       el('p', { class: 'spiega' }, T.trasf_spiega),
-      el('form', { onsubmit: async e => {
+      el('form', { class: 'card', onsubmit: async e => {
         e.preventDefault();
         invia.disabled = true; msg.textContent = T.verifico; msg.className = 'msg';
         try {
@@ -1904,9 +1914,11 @@
           mostraSezione();
         } catch (x) { msg.textContent = messaggioErrore(x); msg.className = 'msg err'; } finally { invia.disabled = false; }
       } },
+        el('h3', {}, T.trasf_nuova),
         el('div', { class: 'modulo', style: 'margin-top:8px' },
           campo(T.disp_dal, dal), campo(T.disp_al, al), campo(T.trasf_luogo, luogo), campo(T.trasf_evento, evento, null, 'largo')),
         el('div', { class: 'azioni-modulo' }, invia, msg)),
+      el('div', { class: 'card' }, el('h3', {}, T.trasf_elenco),
       tabella([T.periodo, T.trasf_luogo, T.trasf_evento, ''], lista.map(t => el('tr', {},
         el('td', {}, T.dal_al(data(t.dal), data(t.al))),
         el('td', {}, t.luogo),
@@ -1915,7 +1927,7 @@
           ? conConferma(T.ritira, T.conferma_ritira_trasf, async () => {
               try { await rpc('ritira_trasferta', { tid: t.id }); avviso(T.trasf_ritirata); mostraSezione(); } catch (e) { errore(e); }
             }, 'neg')
-          : el('span', { class: 'stato annullata' }, T.passata)))), T.trasf_nessuna));
+          : el('span', { class: 'stato annullata' }, T.passata)))), T.trasf_nessuna)));
   }
 
   // ============================================== collaboratori esterni
