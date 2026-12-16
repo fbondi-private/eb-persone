@@ -341,9 +341,11 @@ input.ore-giorno.errato{border-color:var(--neg); background:var(--neg-soft)}
 :root{--cal-ferie:#23804f; --cal-permesso:#2b62c4; --cal-malattia:#c2412d; --cal-congedo:#7a4fb8; --cal-altro:#6b7280}
 .cat-ferie{--c:var(--cal-ferie)} .cat-permesso{--c:var(--cal-permesso)} .cat-malattia{--c:var(--cal-malattia)}
 .cat-congedo{--c:var(--cal-congedo)} .cat-altro{--c:var(--cal-altro)}
-/* calendario dei colleghi (migrazione 34): un solo colore, giorni passati vuoti, la propria riga in evidenza */
-:root{--cal-assente:#0f766e}
-.cat-assente{--c:var(--cal-assente)}
+/* calendario dei colleghi (migrazione 34): un solo colore, giorni passati vuoti, la propria riga in evidenza.
+   Assenze in rosso (Franco, 16/12/2026; prima verde petrolio). Migrazione 50: trasferte in arancio con l'aereo,
+   indisponibilità dei collaboratori (in Gestione) in grigio ardesia */
+:root{--cal-assente:#d32f2f; --cal-trasferta:#b45309; --cal-nondisp:#475569}
+.cat-assente{--c:var(--cal-assente)} .cat-trasferta{--c:var(--cal-trasferta)} .cat-nondisp{--c:var(--cal-nondisp)}
 table.cal td.passato{background:var(--surface-2)}
 table.cal thead th.passato b, table.cal thead th.passato span{color:var(--faint)}
 table.cal tr.io th.nome{font-weight:700; color:var(--ink)}
@@ -388,6 +390,9 @@ table.cal tr.gruppo th{height:auto; padding:14px 0 6px; text-align:left; backgro
 table.cal tr.gruppo th span{position:sticky; left:2px; font-size:12px; font-weight:600; text-transform:uppercase;
   letter-spacing:.05em; color:var(--muted)}
 table.cal tr.gruppo:first-child th{padding-top:6px}
+table.cal tr.gruppo.collab th{padding:8px 0 4px; border-bottom:1px solid var(--line-soft)}
+table.cal tr.gruppo.collab th span{font-size:11px; text-transform:none; letter-spacing:0; font-weight:500; color:var(--faint)}
+table.cal td.trasf button{font-size:11px}
 table.cal tr.conta td, table.cal tr.conta th{height:26px; font-size:11.5px; color:var(--faint); border-bottom:1px solid var(--line);
   font-variant-numeric:tabular-nums}
 table.cal tr.conta th.nome{color:var(--muted); font-size:12px}
@@ -426,9 +431,6 @@ table.cal tr.totale th.nome{background:var(--surface-2); color:var(--ink-2)}
 .semaforo.grande{width:18px; height:18px; margin-right:10px; top:0}
 .semaforo.grande.s-fuori{box-shadow:inset 0 0 0 2px var(--faint)}
 .cal-legenda .semaforo{margin-right:0}
-.sem-collab{display:flex; flex-wrap:wrap; align-items:center; gap:6px 8px; margin:0 0 12px}
-.sem-chip{display:inline-flex; align-items:center; padding:3px 10px; border:1px solid var(--line); border-radius:999px;
-  font-size:12.5px; color:var(--ink-2); background:var(--surface)}
 .timb-stato{display:flex; align-items:center; margin:10px 0 14px; font-size:19px; font-weight:600}
 .timb-pulsanti{display:flex; flex-wrap:wrap; gap:10px}
 .timb-pulsanti .btn, .timb-pulsanti .btn.piccolo{min-height:48px; padding:10px 22px; font-size:15.5px; border-radius:10px}

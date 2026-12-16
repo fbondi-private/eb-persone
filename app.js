@@ -283,10 +283,12 @@
     // timbratura da remoto (migrazione 35): per chi l'ha accesa, dipendente o collaboratore; per prima, si usa ogni giorno
     { id: 'timbratura', area: 'mio', t: 'sez_timbratura', se: () => !!(profilo.persona && profilo.persona.timbratura), vista: vistaTimbratura },
     { id: 'assenze', area: 'mio', t: 'sez_assenze', se: dipendente, vista: vistaAssenze },
-    { id: 'colleghi', area: 'mio', t: 'sez_colleghi', se: dipendente, vista: vistaColleghi },
+    // calendario per tutti, dipendenti e collaboratori (Franco, 16/12/2026), con le trasferte (migrazione 50)
+    { id: 'colleghi', area: 'mio', t: 'sez_colleghi', se: () => dipendente() || collaboratore(), vista: vistaColleghi },
     { id: 'disponibilita', area: 'mio', t: 'sez_disponibilita', se: collaboratore, vista: vistaDisponibilita },
     { id: 'documenti', area: 'mio', t: 'sez_documenti', se: () => dipendente() || collaboratore(), vista: vistaDocumenti },
-    { id: 'ore', area: 'mio', t: 'sez_ore', se: dipendente, vista: vistaOre },
+    // le proprie ore: non per chi le ha nascoste dall'ufficio (SA di norma, migrazione 50)
+    { id: 'ore', area: 'mio', t: 'sez_ore', se: () => dipendente() && oreVisibili(), vista: vistaOre },
     // sponsor licence UK (migrazione 39): recapiti con lo storico e dati del visto, per i dipendenti della società sponsor
     { id: 'mieidati', area: 'mio', t: 'sez_miei_dati', se: () => mieiDati(), vista: vistaMieiDati },
     // note spese: le proprie (dipendenti e direzione) e quelle di tutti (ufficio personale, consulente)
@@ -970,7 +972,8 @@
   // diversamente. A settimana finita si conferma; dopo, corregge solo l'ufficio personale. La usano la
   // persona («Le mie ore») e l'ufficio personale («Presenze»).
   let registroMio = null, oreDaConfermare = 0;
-  const registroPerMe = () => dipendente()
+  const oreVisibili = () => !!profilo.persona && profilo.persona.ore !== false;
+  const registroPerMe = () => dipendente() && oreVisibili()
     && (societa.find(s => s.id === (profilo.persona || {}).societa) || {}).registro_ore === 'giornaliero';
   const piuGiorni = (iso, n) => { const d = new Date(iso + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
   const lunediDi = iso => piuGiorni(iso, -((new Date(iso + 'T00:00:00Z').getUTCDay() + 6) % 7));
@@ -1097,7 +1100,9 @@
     const testa = el('div', { class: 'sezione-testa' }, el('div', {}, el('h1', {}, T.sez_timbratura),
       el('p', { class: 'spiega' }, t.dipendente ? T.timb_spiega : T.timb_spiega_collaboratore)));
     if (!t.attiva) { metti(main, testa, el('p', { class: 'vuoto' }, T.timb_spenta)); return; }
-    const dip = !!t.dipendente;
+    // chi non vede le proprie ore (migrazione 50) qui ha i pulsanti e le timbrature, senza conti né mese
+    t.conOre = !!t.dipendente && oreVisibili();
+    const dip = t.conOre;
     if (!meseTimb || meseTimb > t.oggi) meseTimb = t.oggi.slice(0, 8) + '01';
     const mese = dip ? await rpc('timbrature_mese', { pid: profilo.persona.id, mese: meseTimb }) : null;
     metti(main, testa,
@@ -1127,8 +1132,8 @@
         oraPausa > 0 ? ` · ${T.timb_pausa_oggi(hm(oraPausa))}` : '');
     };
     // per i collaboratori esterni nessun conto delle ore: solo se sono al lavoro, in pausa o no
-    if (t.dipendente) aggiornaOre();
-    if (t.dipendente && g.stato !== 'fuori') {
+    if (t.conOre) aggiornaOre();
+    if (t.conOre && g.stato !== 'fuori') {
       const timer = setInterval(() => { if (!ore.isConnected) clearInterval(timer); else aggiornaOre(); }, 30000);
     }
     let occupato = false;
@@ -1158,7 +1163,7 @@
     return el('div', { class: 'card timb-oggi' },
       el('h2', {}, T.timb_oggi(giornoBreve(t.oggi))),
       el('p', { class: 'timb-stato' }, pallino(null, g.stato, true), el('span', {}, statoTesto)),
-      pulsanti, t.dipendente ? ore : null, msg,
+      pulsanti, t.conOre ? ore : null, msg,
       g.timbrature.length ? listaTimbrature(g, fuso, { togli: x => x.a_mano, dopo: () => mostraSezione({ silenzioso: true }) }) : null,
       g.valida ? null : el('p', { class: 'msg err' }, T.timb_non_valida),
       t.collaboratore ? el('p', { class: 'spiega' }, T.timb_solo_oggi) : null);
@@ -1620,7 +1625,10 @@
   // - Per me → Colleghi (proposta di Franco, stesso giorno): chi è assente da oggi in poi, tra i dipendenti di tutte le
   //   società, senza tipo né motivo; le richieste non ancora approvate si vedono a righe. hr.calendario_colleghi
   //   (migrazione 34): niente passato, né date del rapporto, né ore; i giorni prima di oggi restano vuoti e non si torna
-  //   ai mesi passati.
+  //   ai mesi passati. Dalla migrazione 50 (Franco, 16/12/2026) ci sono tutti, dipendenti e collaboratori, e lo vedono
+  //   tutti: dei collaboratori i giorni in cui non sono disponibili (senza nota), di tutti le trasferte con luogo ed
+  //   evento. Le assenze sono in rosso (Franco, stesso giorno). In Gestione i collaboratori li vede l'ufficio personale
+  //   (migrazione 51), con la nota dell'indisponibilità.
   // Sotto ogni società quante persone mancano ogni giorno e, con tutte le società, il totale. I giorni non lavorativi
   // della persona (fine settimana, part-time) e le festività della sua società sono segnati e non contano, come nel
   // prospetto presenze. Una sola lettura per mese; società e «in attesa» ridisegnano senza rileggere.
@@ -1631,12 +1639,14 @@
   };
   const piuMesi = (iso, n) => new Date(Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1 + n, 1)).toISOString().slice(0, 10);
   const CATEGORIE_CAL = ['ferie', 'permesso', 'malattia', 'congedo', 'altro'];
+  const descrTrasferta = t => [T.cal_trasferta, t.luogo, t.evento, T.dal_al(data(t.dal), data(t.al))].filter(Boolean).join(' · ');
   function vistaCalendario(main) { return calendario(main, false); }
   function vistaColleghi(main) { return calendario(main, true); }
   // la risposta per i colleghi nella forma di quella di Gestione: un solo «tipo» (assente), niente durata né note
   const adattaColleghi = d => ({
     ...d,
-    persone: d.persone.map(p => ({ ...p, ore_settimana: (p.lavora || []).map(x => (x ? 1 : 0)), assunzione: null, cessazione: null })),
+    persone: d.persone.map(p => ({ ...p, ore_settimana: p.collaboratore ? null : (p.lavora || []).map(x => (x ? 1 : 0)),
+      assunzione: null, cessazione: null })),
     assenze: d.assenze.map(a => ({ ...a, id: 'c' + a.n, categoria: 'assente', mezza_giornata: false, ore: null, durata: null })),
   });
 
@@ -1647,11 +1657,18 @@
     if (!st.mese || (colleghi && st.mese < meseCorrente())) st.mese = meseCorrente();
     const inizio = st.mese, fine = piuGiorni(piuMesi(st.mese, 1), -1);
     // il semaforo di chi timbra (migrazione 35): lo leggono i dipendenti e l'ufficio personale; per gli altri non c'è
-    const [d, sem] = await Promise.all([
+    // le proprie trasferte (migrazione 50), sotto il calendario dei colleghi
+    const [d, sem, mieTrasferte] = await Promise.all([
       colleghi ? rpc('calendario_colleghi', { inizio, fine }).then(adattaColleghi) : rpc('calendario_assenze', { inizio, fine }),
-      rpc('semafori').catch(() => [])]);
+      rpc('semafori').catch(() => []),
+      colleghi ? rpc('trasferte_elenco') : null]);
     const semDi = {};
     for (const x of sem) semDi[x.id] = x.stato;
+    const trasfDi = {};
+    for (const t of d.trasferte || []) (trasfDi[t.persona_id] = trasfDi[t.persona_id] || []).push(t);
+    const trasfIl = (p, g) => (trasfDi[p.id] || []).find(t => t.dal <= g && t.al >= g);
+    // una trasferta la ritira chi l'ha segnalata per sé o, in Gestione, l'ufficio personale della persona
+    const ritiraTrasf = p => p.io || (!colleghi && ha('ufficio_personale', p.societa));
     // società tra cui scegliere: in Gestione quelle di cui si è ufficio o consulente, per i colleghi quelle delle persone
     const scelte = colleghi ? societa.filter(s => d.persone.some(p => p.societa === s.id)) : ammesse;
     if (st.soc && !scelte.some(s => s.id === st.soc)) st.soc = '';
@@ -1666,34 +1683,48 @@
 
     const griglia = el('div', {});
     const dettaglio = el('div', { class: 'cal-dettaglio', 'aria-live': 'polite' });
-    const nomeAss = a => colleghi ? (a.parziale ? T.col_parziale : T.col_assente) : nomeTipo(a.tipo_id, a.tipo);
+    const nomeAss = a => a.indisponibile ? T.cal_nondisp
+      : colleghi ? (a.parziale ? T.col_parziale : T.col_assente) : nomeTipo(a.tipo_id, a.tipo);
+    // un'indisponibilità del collaboratore non si approva: è solo comunicata
     const descr = a => [nomeAss(a), periodo(a),
-      a.durata != null ? quantita(a.durata, a.unita) : null, T['stato_' + a.stato]].filter(Boolean).join(' · ');
+      a.durata != null ? quantita(a.durata, a.unita) : null, a.indisponibile ? T.comunicata : T['stato_' + a.stato]].filter(Boolean).join(' · ');
 
-    // un giorno di una persona: già passato (colleghi), fuori dal rapporto, festività, giorno non lavorativo,
-    // assente o al lavoro
+    // un giorno di una persona: già passato (colleghi), fuori dal rapporto, in trasferta, festività, giorno non
+    // lavorativo, assente o al lavoro. In trasferta si lavora anche nei festivi e nel fine settimana; un'assenza nello
+    // stesso giorno prevale (la trasferta resta nel dettaglio). I collaboratori non hanno festività né giorni di riposo.
     function cella(p, g, mostrate) {
       if (g < da) return { cl: 'passato' };
       if ((p.assunzione && g < p.assunzione) || (p.cessazione && g > p.cessazione)) return { cl: 'fuori', titolo: T.cal_fuori };
-      const fest = (festa[p.societa] || {})[g];
-      if (fest) return { cl: 'festa', titolo: fest };
-      if (!Number((p.ore_settimana || [])[dow(g)] || 0)) return { cl: 'riposo', titolo: T.cal_riposo };
       const lista = mostrate.filter(a => a.dal <= g && a.al >= g);
+      const tr = trasfIl(p, g);
+      if (tr && !lista.length) return { cl: 'trasf', tr };
+      if (!p.collaboratore) {
+        const fest = (festa[p.societa] || {})[g];
+        if (fest) return { cl: 'festa', titolo: fest };
+        if (!Number((p.ore_settimana || [])[dow(g)] || 0)) return { cl: 'riposo', titolo: T.cal_riposo };
+      }
       if (!lista.length) return { cl: '' };
-      return { cl: 'ass', lista, a: lista.find(a => a.stato === 'approvata') || lista[0] };
+      return { cl: 'ass', lista, tr, a: lista.find(a => a.stato === 'approvata') || lista[0] };
     }
 
-    function mostraDettaglio(p, g, lista) {
+    function mostraDettaglio(p, g, lista, tr) {
       const daDecidere = !colleghi && lista.some(a => a.stato === 'richiesta' || a.rinuncia_chiesta_il);
       metti(dettaglio,
-        el('p', { class: 'cal-chi' }, el('strong', {}, `${p.cognome} ${p.nome}`), ` · ${nomeSocieta(p.societa)} · ${data(g)}`),
+        el('p', { class: 'cal-chi' }, el('strong', {}, `${p.cognome} ${p.nome}`),
+          ` · ${p.collaboratore ? T.collaboratore_breve + ' · ' : ''}${nomeSocieta(p.societa)} · ${data(g)}`),
         lista.map(a => el('p', { class: 'cal-ass' },
           el('i', { class: 'cal-segno cat-' + a.categoria + (a.stato === 'richiesta' ? ' attesa' : ''), 'aria-hidden': 'true' }),
           el('span', {}, nomeAss(a), ' · ', periodo(a),
             a.durata != null ? ` · ${quantita(a.durata, a.unita)}` : '', ' '),
-          stato(a.stato),
+          a.indisponibile ? el('span', { class: 'stato info' }, T.comunicata) : stato(a.stato),
           a.stato === 'approvata' && a.rinuncia_chiesta_il ? el('span', { class: 'sotto attenzione' }, T.rinuncia_chiesta(data(a.rinuncia_chiesta_il))) : null,
           a.nota ? el('span', { class: 'sotto' }, a.nota) : null)),
+        tr ? el('p', { class: 'cal-ass' }, el('i', { class: 'cal-segno cat-trasferta', 'aria-hidden': 'true' }),
+          el('span', {}, descrTrasferta(tr), ' '),
+          ritiraTrasf(p) ? conConferma(T.ritira, T.conferma_ritira_trasf, async () => {
+            try { await rpc('ritira_trasferta', { tid: tr.id }); avviso(T.trasf_ritirata); st.scelta = null; mostraSezione(); }
+            catch (e) { errore(e); }
+          }, 'neg') : null) : null,
         daDecidere ? el('button', { class: 'btn piccolo', type: 'button',
           onclick: () => { filtroRichieste = 'richiesta'; location.hash = 'richieste'; } }, T.cal_vai_richieste) : null);
     }
@@ -1718,7 +1749,10 @@
         if (conGruppi) righe.push(el('tr', { class: 'gruppo' }, el('th', { colspan: String(giorni.length + 1), scope: 'colgroup' },
           el('span', {}, `${s.nome} · ${T.cal_persone(persone.length)}`))));
         const conta = giorni.map(() => ({ n: 0, attesa: 0 }));
-        for (const p of persone) {
+        persone.forEach((p, k) => {
+          // dopo i dipendenti della società, i suoi collaboratori esterni
+          if (p.collaboratore && (k === 0 || !persone[k - 1].collaboratore)) righe.push(el('tr', { class: 'gruppo collab' },
+            el('th', { colspan: String(giorni.length + 1), scope: 'colgroup' }, el('span', {}, T.cal_collaboratori))));
           const celle = giorni.map(g => cella(p, g, perPersona[p.id] || []));
           righe.push(el('tr', { class: p.io ? 'io' : null },
             el('th', { class: 'nome', scope: 'row', title: `${p.cognome} ${p.nome}` },
@@ -1726,6 +1760,21 @@
             celle.map((c, i) => {
               const g = giorni[i];
               const cl = ['g', c.cl, dow(g) === 0 ? 'lun' : '', g === oggiS ? 'oggi' : ''];
+              const scegli = (e, lista, tr) => {
+                st.scelta = { pid: p.id, g };
+                griglia.querySelectorAll('td.scelta').forEach(x => x.classList.remove('scelta'));
+                e.currentTarget.parentNode.classList.add('scelta');
+                mostraDettaglio(p, g, lista, tr);
+              };
+              if (c.cl === 'trasf') {
+                // una stessa trasferta nei giorni accanto: un'unica striscia, l'aereo solo all'inizio
+                const uguale = j => celle[j] && celle[j].cl === 'trasf' && celle[j].tr.id === c.tr.id;
+                cl.push('ass', 'cat-trasferta', uguale(i - 1) ? 'segue' : '', uguale(i + 1) ? 'continua' : '',
+                  st.scelta && st.scelta.pid === p.id && st.scelta.g === g ? 'scelta' : '');
+                const etichetta = `${p.cognome} ${p.nome}, ${data(g)}: ${descrTrasferta(c.tr)}`;
+                return el('td', { class: cl.filter(Boolean).join(' ') }, el('button', { type: 'button', title: etichetta, 'aria-label': etichetta,
+                  onclick: e => scegli(e, [], c.tr) }, uguale(i - 1) ? '' : '✈'));
+              }
               if (c.cl !== 'ass') return el('td', { class: cl.join(' '), title: c.titolo || null });
               conta[i].n++; if (c.lista.every(a => a.stato === 'richiesta')) conta[i].attesa++;
               const a = c.a;
@@ -1735,16 +1784,12 @@
                 c.lista.length > 1 ? 'piu' : '',
                 st.scelta && st.scelta.pid === p.id && st.scelta.g === g ? 'scelta' : '');
               const testo = a.mezza_giornata || a.parziale ? '½' : a.ore != null ? num(a.ore) + 'h' : '';
-              const etichetta = `${p.cognome} ${p.nome}, ${data(g)}: ` + c.lista.map(descr).join('; ');
+              const etichetta = `${p.cognome} ${p.nome}, ${data(g)}: ` + c.lista.map(descr).join('; ')
+                + (c.tr ? '; ' + descrTrasferta(c.tr) : '');
               return el('td', { class: cl.filter(Boolean).join(' ') }, el('button', { type: 'button', title: etichetta, 'aria-label': etichetta,
-                onclick: e => {
-                  st.scelta = { pid: p.id, g };
-                  griglia.querySelectorAll('td.scelta').forEach(x => x.classList.remove('scelta'));
-                  e.currentTarget.parentNode.classList.add('scelta');
-                  mostraDettaglio(p, g, c.lista);
-                } }, testo));
+                onclick: e => scegli(e, c.lista, c.tr) }, testo));
             })));
-        }
+        });
         conta.forEach((x, i) => { totale[i].n += x.n; totale[i].attesa += x.attesa; });
         righe.push(el('tr', { class: 'conta' }, el('th', { class: 'nome', scope: 'row', title: conGruppi ? T.cal_assenti_soc(s.nome) : null },
           conGruppi ? T.cal_assenti_soc(s.nome) : T.cal_assenti),
@@ -1760,10 +1805,8 @@
       // ridisegnando (società, «in attesa») la griglia resta dov'era; la prima volta, su uno schermo stretto, si parte da oggi
       const prima = griglia.querySelector('.cal-box');
       const scorri = prima ? prima.scrollLeft : null;
-      const collab = sem.filter(x => x.collaboratore && (!st.soc || x.societa === st.soc) && (colleghi || scelte.some(y => y.id === x.societa)));
+      const conCollab = d.persone.some(p => p.collaboratore);
       metti(griglia,
-        collab.length ? el('div', { class: 'sem-collab' }, el('span', { class: 'sotto' }, T.sem_collaboratori),
-          collab.map(x => el('span', { class: 'sem-chip' }, pallino(x.id, x.stato), `${x.cognome} ${x.nome}`))) : null,
         inAttesa ? el('p', { class: 'cal-avviso' }, T.cal_in_attesa(inAttesa), ' ',
           el('button', { class: 'btn piccolo', type: 'button',
             onclick: () => { filtroRichieste = 'richiesta'; location.hash = 'richieste'; } }, T.cal_vai_richieste)) : null,
@@ -1772,8 +1815,10 @@
           : el('p', { class: 'vuoto' }, T.cal_nessuno),
         el('div', { class: 'cal-legenda' },
           colleghi
-            ? el('span', {}, el('i', { class: 'cal-segno cat-assente', 'aria-hidden': 'true' }), T.col_assente)
-            : CATEGORIE_CAL.map(c => el('span', {}, el('i', { class: 'cal-segno cat-' + c, 'aria-hidden': 'true' }), T['cal_cat_' + c])),
+            ? el('span', {}, el('i', { class: 'cal-segno cat-assente', 'aria-hidden': 'true' }), conCollab ? T.col_leg_assente : T.col_assente)
+            : [...CATEGORIE_CAL.map(c => el('span', {}, el('i', { class: 'cal-segno cat-' + c, 'aria-hidden': 'true' }), T['cal_cat_' + c])),
+              conCollab ? el('span', {}, el('i', { class: 'cal-segno cat-nondisp', 'aria-hidden': 'true' }), T.cal_nondisp) : null],
+          el('span', {}, el('i', { class: 'cal-segno cat-trasferta', 'aria-hidden': 'true' }), T.cal_trasferta),
           el('span', {}, el('i', { class: 'cal-segno attesa cat-' + (colleghi ? 'assente' : 'ferie'), 'aria-hidden': 'true' }),
             colleghi ? T.col_leg_attesa : T.cal_leg_attesa),
           el('span', {}, el('i', { class: 'cal-segno festa', 'aria-hidden': 'true' }), T.cal_leg_festa),
@@ -1811,14 +1856,16 @@
           st.mese !== meseCorrente() ? el('button', { class: 'btn piccolo', type: 'button', onclick: () => vai(meseCorrente()) }, T.cal_oggi) : null)),
       el('div', { class: 'card' },
         el('label', { class: 'campo spunta cal-spunta' }, attesa, colleghi ? T.col_mostra_attesa : T.cal_mostra_attesa),
-        griglia, dettaglio));
+        griglia, dettaglio),
+      mieTrasferte ? cardTrasferte(mieTrasferte) : null);
     // dopo un aggiornamento automatico il dettaglio scelto resta aperto, se l'assenza c'è ancora
     const scelta = st.scelta && d.persone.find(x => x.id === st.scelta.pid);
     const lista = scelta ? d.assenze.filter(a => a.persona_id === scelta.id && a.dal <= st.scelta.g && a.al >= st.scelta.g &&
       (a.stato === 'approvata' || (st.attesa && a.stato === 'richiesta'))) : [];
-    if (!lista.length) st.scelta = null;
+    const trScelta = scelta ? trasfIl(scelta, st.scelta.g) : null;
+    if (!lista.length && !trScelta) st.scelta = null;
     disegna();
-    if (lista.length) mostraDettaglio(scelta, st.scelta.g, lista);
+    if (lista.length || trScelta) mostraDettaglio(scelta, st.scelta.g, lista, trScelta);
     clearInterval(timerSemafori);
     if (sem.length) timerSemafori = setInterval(async () => {
       if (!griglia.isConnected) { clearInterval(timerSemafori); return; }
@@ -1832,6 +1879,43 @@
         i.className = 'semaforo s-' + s; i.title = T[SEM[s]]; i.setAttribute('aria-label', T[SEM[s]]);
       });
     }, 30000);
+  }
+
+  // le proprie trasferte (migrazione 50): solo un'informazione per i colleghi, nessuna approvazione.
+  // Dipendenti e collaboratori; date, luogo ed evento (Franco, 16/12/2026)
+  function cardTrasferte(lista) {
+    const dal = el('input', { type: 'date', required: true, min: oggi() });
+    const al = el('input', { type: 'date', required: true, min: oggi() });
+    dal.addEventListener('change', () => { al.min = dal.value; if (!al.value || al.value < dal.value) al.value = dal.value; });
+    const luogo = el('input', { type: 'text', required: true, maxlength: '120', placeholder: T.trasf_luogo_es });
+    const evento = el('input', { type: 'text', maxlength: '160', placeholder: T.trasf_evento_es });
+    const msg = el('p', { class: 'msg', role: 'status' });
+    const invia = el('button', { class: 'btn primary', type: 'submit' }, T.trasf_segnala);
+    const oggiS = oggi();
+    return el('div', { class: 'card' },
+      el('h2', {}, T.trasf_titolo),
+      el('p', { class: 'spiega' }, T.trasf_spiega),
+      el('form', { onsubmit: async e => {
+        e.preventDefault();
+        invia.disabled = true; msg.textContent = T.verifico; msg.className = 'msg';
+        try {
+          await rpc('segnala_trasferta', { dal: dal.value, al: al.value, luogo: luogo.value, evento: evento.value || null });
+          avviso(T.trasf_segnalata);
+          mostraSezione();
+        } catch (x) { msg.textContent = messaggioErrore(x); msg.className = 'msg err'; } finally { invia.disabled = false; }
+      } },
+        el('div', { class: 'modulo', style: 'margin-top:8px' },
+          campo(T.disp_dal, dal), campo(T.disp_al, al), campo(T.trasf_luogo, luogo), campo(T.trasf_evento, evento, null, 'largo')),
+        el('div', { class: 'azioni-modulo' }, invia, msg)),
+      tabella([T.periodo, T.trasf_luogo, T.trasf_evento, ''], lista.map(t => el('tr', {},
+        el('td', {}, T.dal_al(data(t.dal), data(t.al))),
+        el('td', {}, t.luogo),
+        el('td', {}, t.evento || ''),
+        el('td', { class: 'azioni' }, t.al >= oggiS
+          ? conConferma(T.ritira, T.conferma_ritira_trasf, async () => {
+              try { await rpc('ritira_trasferta', { tid: t.id }); avviso(T.trasf_ritirata); mostraSezione(); } catch (e) { errore(e); }
+            }, 'neg')
+          : el('span', { class: 'stato annullata' }, T.passata)))), T.trasf_nessuna));
   }
 
   // ============================================== collaboratori esterni
@@ -3611,11 +3695,20 @@
             try { await rpc('registro_imposta', { pid: p.persona_id, acceso: acceso.checked }); avviso(T.salvato); mostraSezione(); }
             catch (e) { acceso.checked = !acceso.checked; errore(e); }
           } });
+        // le ore visibili al dipendente (migrazione 50): per la SA di norma no, si accendono per persona (per esempio
+        // in caso di contestazione); chi non le vede non conferma le settimane, il registro lo tiene l'ufficio
+        const vede = el('input', { type: 'checkbox', checked: !!p.al_dipendente, disabled: !p.puoi_cambiare,
+          'aria-label': `${T.reg_col_vede}: ${p.cognome} ${p.nome}`,
+          onchange: async () => {
+            try { await rpc('ore_al_dipendente_imposta', { pid: p.persona_id, visibili: vede.checked }); avviso(T.salvato); mostraSezione(); }
+            catch (e) { vede.checked = !vede.checked; errore(e); }
+          } });
         const mancano = p.da_confermare || [];
         return el('tr', {},
           el('td', {}, el('strong', {}, `${p.cognome} ${p.nome}`)),
           el('td', {}, el('label', { class: 'spunta' }, acceso, ' ', p.attivo ? T.reg_acceso : T.reg_spento)),
-          el('td', {}, !p.attivo ? '–' : mancano.length
+          el('td', {}, el('label', { class: 'spunta' }, vede, ' ', p.al_dipendente ? T.reg_vede_si : T.reg_vede_no)),
+          el('td', {}, !p.attivo ? '–' : !p.al_dipendente ? el('span', { class: 'sotto' }, T.reg_tiene_ufficio) : mancano.length
             ? el('div', { class: 'registro-settimane' }, mancano.slice(0, 6).map(l =>
               el('button', { class: 'btn piccolo', type: 'button', title: T.reg_settimana(data(l), data(piuGiorni(l, 6))),
                 onclick: () => apri(p, l) }, data(l))),
@@ -3625,7 +3718,7 @@
             onclick: () => apri(p, mancano[0] || (p.inizio > questa ? p.inizio : questa)) }, T.reg_apri) : null));
       });
       pannelloRegistro = [el('div', { class: 'card' }, el('h2', {}, T.reg_titolo), el('p', { class: 'spiega' }, T.reg_elenco_spiega),
-        tabella([T.persona, T.reg_col_attivo, T.reg_col_mancano, ''], righeReg)), sotto];
+        tabella([T.persona, T.reg_col_attivo, T.reg_col_vede, T.reg_col_mancano, ''], righeReg)), sotto];
       if (regAperto && regAperto.soc === socPresenze) {
         const p = elenco.find(x => x.persona_id === regAperto.pid);
         if (p && p.attivo) await apri(p, regAperto.lunedi); else regAperto = null;
