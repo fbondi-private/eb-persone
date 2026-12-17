@@ -337,8 +337,10 @@ details.card > summary{cursor:pointer; font-weight:600}
 input.ore-giorno{width:5.5em; text-align:right}
 input.ore-giorno.errato{border-color:var(--neg); background:var(--neg-soft)}
 
-/* calendario di Gestione (6/12/2026): una riga per persona, una colonna per giorno */
-:root{--cal-ferie:#23804f; --cal-permesso:#2b62c4; --cal-malattia:#c2412d; --cal-congedo:#7a4fb8; --cal-altro:#6b7280}
+/* calendario di Gestione (6/12/2026): una riga per persona, una colonna per giorno.
+   Ferie in rosso come le assenze del calendario dei colleghi e malattia in magenta per non confonderle
+   (Franco, 17/12/2026; prima ferie #23804f verde e malattia #c2412d rosso mattone) */
+:root{--cal-ferie:#d32f2f; --cal-permesso:#2b62c4; --cal-malattia:#be185d; --cal-congedo:#7a4fb8; --cal-altro:#6b7280}
 .cat-ferie{--c:var(--cal-ferie)} .cat-permesso{--c:var(--cal-permesso)} .cat-malattia{--c:var(--cal-malattia)}
 .cat-congedo{--c:var(--cal-congedo)} .cat-altro{--c:var(--cal-altro)}
 /* calendario dei colleghi (migrazione 34): un solo colore, giorni passati vuoti, la propria riga in evidenza.
