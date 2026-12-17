@@ -14,6 +14,23 @@
   const $ = id => document.getElementById(id);
 
   // ------------------------------------------------------------ strumenti
+  // icona della trasferta (17/12/2026, Franco: «qualcosa di più connesso con un evento» al posto dell'aereo):
+  // il badge con il cordino degli eventi, pieno, con la persona e le righe ritagliate
+  function iconaBadge() {
+    const NS = 'http://www.w3.org/2000/svg';
+    const s = document.createElementNS(NS, 'svg');
+    s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('class', 'icona-badge'); s.setAttribute('aria-hidden', 'true');
+    const p = document.createElementNS(NS, 'path');
+    p.setAttribute('fill', 'currentColor'); p.setAttribute('fill-rule', 'evenodd');
+    p.setAttribute('d', 'M7 .5h2.6L12 4l2.4-3.5H17l-3.8 5h-2.4ZM10 5.5h4V8h-4Z'
+      + 'M5 8h14a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2Z'
+      + 'M10.6 13a2.1 2.1 0 1 0-4.2 0a2.1 2.1 0 1 0 4.2 0Z'
+      + 'M5.3 20.2c0-2.1 1.5-3.4 3.2-3.4s3.2 1.3 3.2 3.4Z'
+      + 'M13.2 11.6h5.6v1.7h-5.6ZM13.2 14.9h5.6v1.7h-5.6ZM13.2 18.2h3.8v1.7h-3.8Z');
+    s.appendChild(p);
+    return s;
+  }
+
   function el(tag, attrs, ...figli) {
     const n = document.createElement(tag);
     for (const [k, v] of Object.entries(attrs || {})) {
@@ -1729,7 +1746,7 @@
           a.indisponibile ? el('span', { class: 'stato info' }, T.comunicata) : stato(a.stato),
           a.stato === 'approvata' && a.rinuncia_chiesta_il ? el('span', { class: 'sotto attenzione' }, T.rinuncia_chiesta(data(a.rinuncia_chiesta_il))) : null,
           a.nota ? el('span', { class: 'sotto' }, a.nota) : null)),
-        tr ? el('p', { class: 'cal-ass' }, el('i', { class: 'cal-segno cat-trasferta', 'aria-hidden': 'true' }),
+        tr ? el('p', { class: 'cal-ass' }, el('i', { class: 'cal-segno cat-trasferta con-icona', 'aria-hidden': 'true' }, iconaBadge()),
           el('span', {}, descrTrasferta(tr), ' '),
           ritiraTrasf(p) ? conConferma(T.ritira, T.conferma_ritira_trasf, async () => {
             try { await rpc('ritira_trasferta', { tid: tr.id }); avviso(T.trasf_ritirata); st.scelta = null; mostraSezione(); }
@@ -1777,13 +1794,13 @@
                 mostraDettaglio(p, g, lista, tr);
               };
               if (c.cl === 'trasf') {
-                // una stessa trasferta nei giorni accanto: un'unica striscia, l'aereo solo all'inizio
+                // una stessa trasferta nei giorni accanto: un'unica striscia, il badge solo all'inizio
                 const uguale = j => celle[j] && celle[j].cl === 'trasf' && celle[j].tr.id === c.tr.id;
                 cl.push('ass', 'cat-trasferta', uguale(i - 1) ? 'segue' : '', uguale(i + 1) ? 'continua' : '',
                   st.scelta && st.scelta.pid === p.id && st.scelta.g === g ? 'scelta' : '');
                 const etichetta = `${p.cognome} ${p.nome}, ${data(g)}: ${descrTrasferta(c.tr)}`;
                 return el('td', { class: cl.filter(Boolean).join(' ') }, el('button', { type: 'button', title: etichetta, 'aria-label': etichetta,
-                  onclick: e => scegli(e, [], c.tr) }, uguale(i - 1) ? '' : '✈'));
+                  onclick: e => scegli(e, [], c.tr) }, uguale(i - 1) ? '' : iconaBadge()));
               }
               if (c.cl !== 'ass') return el('td', { class: cl.join(' '), title: c.titolo || null });
               conta[i].n++; if (c.lista.every(a => a.stato === 'richiesta')) conta[i].attesa++;
@@ -1828,7 +1845,7 @@
             ? el('span', {}, el('i', { class: 'cal-segno cat-assente', 'aria-hidden': 'true' }), conCollab ? T.col_leg_assente : T.col_assente)
             : [...CATEGORIE_CAL.map(c => el('span', {}, el('i', { class: 'cal-segno cat-' + c, 'aria-hidden': 'true' }), T['cal_cat_' + c])),
               conCollab ? el('span', {}, el('i', { class: 'cal-segno cat-nondisp', 'aria-hidden': 'true' }), T.cal_nondisp) : null],
-          el('span', {}, el('i', { class: 'cal-segno cat-trasferta', 'aria-hidden': 'true' }), T.cal_trasferta),
+          el('span', {}, el('i', { class: 'cal-segno cat-trasferta con-icona', 'aria-hidden': 'true' }, iconaBadge()), T.cal_trasferta),
           el('span', {}, el('i', { class: 'cal-segno attesa cat-' + (colleghi ? 'assente' : 'ferie'), 'aria-hidden': 'true' }),
             colleghi ? T.col_leg_attesa : T.cal_leg_attesa),
           el('span', {}, el('i', { class: 'cal-segno festa', 'aria-hidden': 'true' }), T.cal_leg_festa),

@@ -342,8 +342,8 @@ input.ore-giorno.errato{border-color:var(--neg); background:var(--neg-soft)}
 .cat-ferie{--c:var(--cal-ferie)} .cat-permesso{--c:var(--cal-permesso)} .cat-malattia{--c:var(--cal-malattia)}
 .cat-congedo{--c:var(--cal-congedo)} .cat-altro{--c:var(--cal-altro)}
 /* calendario dei colleghi (migrazione 34): un solo colore, giorni passati vuoti, la propria riga in evidenza.
-   Assenze in rosso (Franco, 16/12/2026; prima verde petrolio). Migrazione 50: trasferte in arancio con l'aereo
-   (arancione vivo dal 17/12/2026, Franco; prima #b45309), indisponibilità dei collaboratori (in Gestione) in grigio ardesia */
+   Assenze in rosso (Franco, 16/12/2026; prima verde petrolio). Migrazione 50: trasferte in arancio con l'icona
+   (arancione vivo e badge al posto dell'aereo dal 17/12/2026, Franco; prima #b45309 e ✈), indisponibilità dei collaboratori (in Gestione) in grigio ardesia */
 :root{--cal-assente:#d32f2f; --cal-trasferta:#f97316; --cal-nondisp:#475569}
 .cat-assente{--c:var(--cal-assente)} .cat-trasferta{--c:var(--cal-trasferta)} .cat-nondisp{--c:var(--cal-nondisp)}
 table.cal td.passato{background:var(--surface-2)}
@@ -393,6 +393,9 @@ table.cal tr.gruppo:first-child th{padding-top:6px}
 table.cal tr.gruppo.collab th{padding:8px 0 4px; border-bottom:1px solid var(--line-soft)}
 table.cal tr.gruppo.collab th span{font-size:11px; text-transform:none; letter-spacing:0; font-weight:500; color:var(--faint)}
 table.cal td.trasf button{font-size:11px}
+table.cal td.ass button .icona-badge{display:block; width:15px; height:15px; margin:0 auto}
+.cal-segno.con-icona{display:inline-flex; align-items:center; justify-content:center; color:#fff}
+.cal-segno.con-icona .icona-badge{width:11px; height:11px}
 table.cal tr.conta td, table.cal tr.conta th{height:26px; font-size:11.5px; color:var(--faint); border-bottom:1px solid var(--line);
   font-variant-numeric:tabular-nums}
 table.cal tr.conta th.nome{color:var(--muted); font-size:12px}

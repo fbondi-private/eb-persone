@@ -364,7 +364,7 @@ window.TESTI = {
     cal_leg_mezza: 'mezza giornata', cal_leg_ore: 'ore di permesso',
     err_periodo_non_valido: 'Periodo non valido.',
     // calendario dei colleghi (migrazione 34)
-    colleghi_spiega: 'Chi sarà assente o in trasferta, da oggi in poi, tra i dipendenti e i collaboratori di tutte le società. In rosso le assenze approvate e i giorni in cui un collaboratore non è disponibile; a righe le richieste non ancora approvate; in arancio, con l\'aereo, le trasferte con luogo ed evento. Il motivo dell\'assenza e i giorni passati non si vedono. Le tue trasferte le segnali da «Le mie trasferte».',
+    colleghi_spiega: 'Chi sarà assente o in trasferta, da oggi in poi, tra i dipendenti e i collaboratori di tutte le società. In rosso le assenze approvate e i giorni in cui un collaboratore non è disponibile; a righe le richieste non ancora approvate; in arancione, con il badge, le trasferte con luogo ed evento. Il motivo dell\'assenza e i giorni passati non si vedono. Le tue trasferte le segnali da «Le mie trasferte».',
     col_assente: 'Assente', col_parziale: 'Assente per parte della giornata',
     col_leg_attesa: 'richiesta non ancora approvata', col_leg_parziale: 'per parte della giornata',
     col_mostra_attesa: 'Mostra le richieste non ancora approvate',
@@ -1187,7 +1187,7 @@ window.TESTI = {
     cal_cat_altro: 'Other absences', cal_leg_attesa: 'Pending', cal_leg_festa: 'Public holiday',
     cal_leg_mezza: 'half day', cal_leg_ore: 'hours of time off',
     err_periodo_non_valido: 'Invalid period.',
-    colleghi_spiega: 'Who will be absent or travelling, from today onwards, among the employees and contractors of all the companies. In red, approved absences and the days a contractor is not available; striped, requests not yet approved; in orange, with the plane, business trips with place and event. The reason for an absence and past days are not shown. You add your own trips from «My business trips».',
+    colleghi_spiega: 'Who will be absent or travelling, from today onwards, among the employees and contractors of all the companies. In red, approved absences and the days a contractor is not available; striped, requests not yet approved; in orange, with the badge, business trips with place and event. The reason for an absence and past days are not shown. You add your own trips from «My business trips».',
     col_assente: 'Absent', col_parziale: 'Absent for part of the day',
     col_leg_attesa: 'request not yet approved', col_leg_parziale: 'for part of the day',
     col_mostra_attesa: 'Show requests not yet approved',
