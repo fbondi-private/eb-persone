@@ -595,6 +595,10 @@ window.TESTI = {
     err_troppi_file: 'Al massimo 10 file per spesa.',
     // timbratura da remoto (migrazione 35)
     sez_timbratura: 'Timbratura',
+    // per i collaboratori esterni la stessa pagina si chiama «Segnalazione stato» (Franco, 17/12/2026)
+    sez_timbratura_coll: 'Segnalazione stato', timb_spenta_coll: 'La segnalazione dello stato non è attiva per te.',
+    timb_dimenticata_coll: 'Hai dimenticato di segnalare lo stato?', timb_aggiunta_coll: 'Segnalazione aggiunta.',
+    timb_tolta_coll: 'Segnalazione tolta.',
     timb_spiega: 'Segna quando inizi a lavorare, le pause (pranzo e altre) e quando finisci. Le ore timbrate sono le tue ore lavorate nel foglio presenze. Accanto al tuo nome, nel calendario, i colleghi vedono solo se sei al lavoro, in pausa o no: mai gli orari.',
     timb_spiega_collaboratore: 'Segna quando sei al lavoro, in pausa o no: i colleghi lo vedono accanto al tuo nome, senza orari. Serve solo a sapere se sei disponibile.',
     timb_spenta: 'La timbratura non è attiva per te.',
@@ -612,7 +616,7 @@ window.TESTI = {
     timb_da_sistemare: g => `Manca la fine del lavoro: ${g}. Aggiungila qui sotto.`,
     timb_dimenticata: 'Hai dimenticato di timbrare?',
     timb_dimenticata_spiega: 'Aggiungi la timbratura con l\'ora giusta e scrivi il perché: vale per gli ultimi 7 giorni, dopo la corregge l\'ufficio personale. Quelle aggiunte a mano le puoi togliere per 7 giorni.',
-    timb_dimenticata_spiega_coll: 'Aggiungi la timbratura di oggi con l\'ora giusta e scrivi il perché.',
+    timb_dimenticata_spiega_coll: 'Aggiungi la segnalazione di oggi con l\'ora giusta e scrivi il perché.',
     timb_ora: 'Ora', timb_azione: 'Cosa', timb_perche: 'Perché (obbligatorio)', timb_aggiungi: 'Aggiungi', timb_aggiunta: 'Timbratura aggiunta.',
     timb_mese: 'Il mese con le timbrature',
     timb_tot_lavorate: 'Ore lavorate', timb_tot_straordinari: 'Straordinari autorizzati', timb_tot_non_aut: 'Ore in più non autorizzate',
@@ -1411,6 +1415,9 @@ window.TESTI = {
     err_troppi_file: '10 files per expense at most.',
     // remote clock-in (migration 35)
     sez_timbratura: 'Clock in',
+    sez_timbratura_coll: 'Status update', timb_spenta_coll: 'Status updates are not active for you.',
+    timb_dimenticata_coll: 'Forgot to update your status?', timb_aggiunta_coll: 'Update added.',
+    timb_tolta_coll: 'Update removed.',
     timb_spiega: 'Record when you start work, your breaks (lunch and others) and when you finish. The hours you clock are your hours worked on the attendance sheet. In the calendar, next to your name, colleagues only see whether you are working, on a break or not: never the times.',
     timb_spiega_collaboratore: 'Record when you are working, on a break or not: colleagues see it next to your name, without times. It only tells them whether you are available.',
     timb_spenta: 'Clock-in is not active for you.',
@@ -1428,7 +1435,7 @@ window.TESTI = {
     timb_da_sistemare: g => `Missing the end of work: ${g}. Add it below.`,
     timb_dimenticata: 'Forgot to clock in or out?',
     timb_dimenticata_spiega: 'Add the entry with the right time and say why: this works for the last 7 days, after that the HR office corrects it. You can remove entries added by hand for 7 days.',
-    timb_dimenticata_spiega_coll: 'Add today\'s entry with the right time and say why.',
+    timb_dimenticata_spiega_coll: 'Add today\'s update with the right time and say why.',
     timb_ora: 'Time', timb_azione: 'What', timb_perche: 'Why (required)', timb_aggiungi: 'Add', timb_aggiunta: 'Entry added.',
     timb_mese: 'The month with clock-ins',
     timb_tot_lavorate: 'Hours worked', timb_tot_straordinari: 'Approved overtime', timb_tot_non_aut: 'Extra hours not approved',

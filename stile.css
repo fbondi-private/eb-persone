@@ -342,9 +342,9 @@ input.ore-giorno.errato{border-color:var(--neg); background:var(--neg-soft)}
 .cat-ferie{--c:var(--cal-ferie)} .cat-permesso{--c:var(--cal-permesso)} .cat-malattia{--c:var(--cal-malattia)}
 .cat-congedo{--c:var(--cal-congedo)} .cat-altro{--c:var(--cal-altro)}
 /* calendario dei colleghi (migrazione 34): un solo colore, giorni passati vuoti, la propria riga in evidenza.
-   Assenze in rosso (Franco, 16/12/2026; prima verde petrolio). Migrazione 50: trasferte in arancio con l'aereo,
-   indisponibilità dei collaboratori (in Gestione) in grigio ardesia */
-:root{--cal-assente:#d32f2f; --cal-trasferta:#b45309; --cal-nondisp:#475569}
+   Assenze in rosso (Franco, 16/12/2026; prima verde petrolio). Migrazione 50: trasferte in arancio con l'aereo
+   (arancione vivo dal 17/12/2026, Franco; prima #b45309), indisponibilità dei collaboratori (in Gestione) in grigio ardesia */
+:root{--cal-assente:#d32f2f; --cal-trasferta:#f97316; --cal-nondisp:#475569}
 .cat-assente{--c:var(--cal-assente)} .cat-trasferta{--c:var(--cal-trasferta)} .cat-nondisp{--c:var(--cal-nondisp)}
 table.cal td.passato{background:var(--surface-2)}
 table.cal thead th.passato b, table.cal thead th.passato span{color:var(--faint)}

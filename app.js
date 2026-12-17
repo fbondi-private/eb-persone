@@ -281,7 +281,7 @@
   // l'interruttore (chiesto da Franco il 3/12/2026, proposta B).
   const SEZIONI = [
     // timbratura da remoto (migrazione 35): per chi l'ha accesa, dipendente o collaboratore; per prima, si usa ogni giorno
-    { id: 'timbratura', area: 'mio', t: 'sez_timbratura', se: () => !!(profilo.persona && profilo.persona.timbratura), vista: vistaTimbratura },
+    { id: 'timbratura', area: 'mio', t: 'sez_timbratura', tc: 'sez_timbratura_coll', se: () => !!(profilo.persona && profilo.persona.timbratura), vista: vistaTimbratura },
     { id: 'assenze', area: 'mio', t: 'sez_assenze', se: dipendente, vista: vistaAssenze },
     // calendario per tutti, dipendenti e collaboratori (Franco, 16/12/2026), con le trasferte (migrazione 50)
     { id: 'colleghi', area: 'mio', t: 'sez_colleghi', se: () => dipendente() || collaboratore(), vista: vistaColleghi },
@@ -363,7 +363,7 @@
     nav.setAttribute('aria-label', aree.length > 1 && att ? T['area_' + att.area] : T.sezioni);
     for (const s of visibili().filter(x => !att || aree.length < 2 || x.area === att.area)) {
       const b = el('button', { class: 'scheda-btn', type: 'button', 'aria-current': s === att ? 'page' : null,
-        onclick: () => { location.hash = s.id; } }, T[s.t]);
+        onclick: () => { location.hash = s.id; } }, T[s.tc && collaboratore() ? s.tc : s.t]);
       if (s.id === 'richieste' && daDecidere > 0 && gestore()) b.append(el('span', { class: 'conta' }, daDecidere));
       if (s.id === 'note' && noteDaApprovare > 0 && gestore()) b.append(el('span', { class: 'conta' }, noteDaApprovare));
       if (s.id === 'ore' && oreDaConfermare > 0) b.append(el('span', { class: 'conta', title: T.reg_mancano(oreDaConfermare) }, oreDaConfermare));
@@ -1109,9 +1109,9 @@
 
   async function vistaTimbratura(main) {
     const t = await rpc('timbratura_oggi');
-    const testa = el('div', { class: 'sezione-testa' }, el('div', {}, el('h1', {}, T.sez_timbratura),
+    const testa = el('div', { class: 'sezione-testa' }, el('div', {}, el('h1', {}, collaboratore() ? T.sez_timbratura_coll : T.sez_timbratura),
       el('p', { class: 'spiega' }, t.dipendente ? T.timb_spiega : T.timb_spiega_collaboratore)));
-    if (!t.attiva) { metti(main, testa, el('p', { class: 'vuoto' }, T.timb_spenta)); return; }
+    if (!t.attiva) { metti(main, testa, el('p', { class: 'vuoto' }, collaboratore() ? T.timb_spenta_coll : T.timb_spenta)); return; }
     // chi non vede le proprie ore (migrazione 50) qui ha i pulsanti e le timbrature, senza conti né mese
     t.conOre = !!t.dipendente && oreVisibili();
     const dip = t.conOre;
@@ -1188,7 +1188,7 @@
       el('span', {}, T['timb_az_' + x.azione]),
       x.a_mano ? el('span', { class: 'sotto' }, T.timb_a_mano + (x.nota ? ': ' + x.nota : '')) : null,
       opz.togli && opz.togli(x) ? conConferma(T.togli, T.conferma_togli_breve, async () => {
-        try { await rpc('timbratura_togli', { tid: x.id }); avviso(T.timb_tolta); await opz.dopo(); } catch (e) { errore(e); }
+        try { await rpc('timbratura_togli', { tid: x.id }); avviso(collaboratore() ? T.timb_tolta_coll : T.timb_tolta); await opz.dopo(); } catch (e) { errore(e); }
       }) : null)));
   }
 
@@ -1211,7 +1211,7 @@
         await rpc('timbratura_aggiungi', { pid: opz.pid, giorno: giorno.value, ora: ora.value, azione: azione.value,
           nota: nota.value.trim() || null });
         lavori--;
-        avviso(T.timb_aggiunta);
+        avviso(collaboratore() ? T.timb_aggiunta_coll : T.timb_aggiunta);
         await opz.dopo(giorno.value);
       } catch (x) { lavori--; msg.textContent = messaggioErrore(x); msg.className = 'msg err'; }
     } },
@@ -1230,7 +1230,7 @@
     if (!giorni.includes(timbGiorno)) timbGiorno = null;
     const aperta = timbDimAperta || t.da_sistemare.length > 0;
     return el('details', { class: 'card', open: aperta || null, ontoggle: e => { timbDimAperta = e.currentTarget.open; } },
-      el('summary', {}, T.timb_dimenticata),
+      el('summary', {}, t.dipendente ? T.timb_dimenticata : T.timb_dimenticata_coll),
       el('p', { class: 'spiega' }, t.dipendente ? T.timb_dimenticata_spiega : T.timb_dimenticata_spiega_coll),
       moduloTimbratura({ pid: profilo.persona.id, giorni, giorno: timbGiorno || t.da_sistemare[0] || t.oggi, notaObbligatoria: true, manca: t.da_sistemare,
         dopo: g => { timbGiorno = g; timbDimAperta = true; return mostraSezione({ silenzioso: true }); } }));
