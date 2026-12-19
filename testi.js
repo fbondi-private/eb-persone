@@ -44,7 +44,7 @@ window.TESTI = {
     sez_richieste: 'Richieste', sez_persone: 'Persone', sez_archivio: 'Archivio documenti',
     area: 'Area', area_mio: 'Per me', area_gestione: 'Gestione', sezioni: 'Sezioni',
     da_decidere_n: n => n === 1 ? '1 cosa da decidere' : `${n} cose da decidere`,
-    sez_presenze: 'Presenze', sez_riepilogo: 'Riepilogo', sez_calendario: 'Calendario', sez_colleghi: 'Calendario colleghi',
+    sez_presenze: 'Presenze', sez_riepilogo: 'Riepilogo', sez_calendario: 'Calendario', sez_colleghi: 'Calendario Team',
     altra_lingua: 'EN',
 
     // comuni

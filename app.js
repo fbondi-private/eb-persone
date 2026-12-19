@@ -297,21 +297,22 @@
   // l'interruttore in testata e vede solo le schede dell'area in cui si trova; chi ne ha una sola non vede
   // l'interruttore (chiesto da Franco il 3/12/2026, proposta B).
   const SEZIONI = [
+    // ordine dell'area personale deciso da Franco il 19/12/2026
     // timbratura da remoto (migrazione 35): per chi l'ha accesa, dipendente o collaboratore; per prima, si usa ogni giorno
     { id: 'timbratura', area: 'mio', t: 'sez_timbratura', tc: 'sez_timbratura_coll', se: () => !!(profilo.persona && profilo.persona.timbratura), vista: vistaTimbratura },
-    { id: 'assenze', area: 'mio', t: 'sez_assenze', se: dipendente, vista: vistaAssenze },
+    { id: 'disponibilita', area: 'mio', t: 'sez_disponibilita', se: collaboratore, vista: vistaDisponibilita },
     // calendario per tutti, dipendenti e collaboratori (Franco, 16/12/2026), con le trasferte (migrazione 50)
     { id: 'colleghi', area: 'mio', t: 'sez_colleghi', se: () => dipendente() || collaboratore(), vista: vistaColleghi },
     // le proprie trasferte (migrazione 50) in una pagina loro, come «Le mie assenze» (Franco, 16/12/2026)
     { id: 'trasferte', area: 'mio', t: 'sez_trasferte', se: () => dipendente() || collaboratore(), vista: vistaTrasferte },
-    { id: 'disponibilita', area: 'mio', t: 'sez_disponibilita', se: collaboratore, vista: vistaDisponibilita },
+    { id: 'assenze', area: 'mio', t: 'sez_assenze', se: dipendente, vista: vistaAssenze },
+    // note spese: le proprie (dipendenti e direzione) e quelle di tutti (ufficio personale, consulente)
+    { id: 'spese', area: 'mio', t: 'sez_spese', se: () => puoNoteSpese(), vista: vistaSpese },
     { id: 'documenti', area: 'mio', t: 'sez_documenti', se: () => dipendente() || collaboratore(), vista: vistaDocumenti },
     // le proprie ore: non per chi le ha nascoste dall'ufficio (SA di norma, migrazione 50)
     { id: 'ore', area: 'mio', t: 'sez_ore', se: () => dipendente() && oreVisibili(), vista: vistaOre },
     // sponsor licence UK (migrazione 39): recapiti con lo storico e dati del visto, per i dipendenti della società sponsor
     { id: 'mieidati', area: 'mio', t: 'sez_miei_dati', se: () => mieiDati(), vista: vistaMieiDati },
-    // note spese: le proprie (dipendenti e direzione) e quelle di tutti (ufficio personale, consulente)
-    { id: 'spese', area: 'mio', t: 'sez_spese', se: () => puoNoteSpese(), vista: vistaSpese },
     { id: 'richieste', area: 'gestione', t: 'sez_richieste', se: () => gestore() || consulente(), vista: vistaRichieste },
     { id: 'calendario', area: 'gestione', t: 'sez_calendario', se: () => gestore() || consulente(), vista: vistaCalendario },
     { id: 'note', area: 'gestione', t: 'sez_note', se: () => gestore() || consulente(), vista: vistaNoteUfficio },
