@@ -365,15 +365,16 @@
     sw.hidden = aree.length < 2;
     sw.setAttribute('aria-label', T.area);
     if (aree.length > 1) {
-      const pendenti = gestore() ? daDecidere + noteDaApprovare : 0;
+      const pendenti = gestore() ? daDecidere + noteDaApprovare + tariffeDaConfermare : 0;
       metti(sw, ['mio', 'gestione'].map(a => {
         const b = el('button', { class: 'area-btn', type: 'button', 'aria-pressed': String(att && att.area === a),
           onclick: () => { if (!att || att.area !== a) vaiArea(a); } }, T['area_' + a]);
         if (a === 'gestione' && pendenti > 0) {
           b.append(el('span', { class: 'conta', title: T.da_decidere_n(pendenti) }, pendenti));
         }
-        if (a === 'mio' && oreDaConfermare > 0) {
-          b.append(el('span', { class: 'conta', title: T.reg_mancano(oreDaConfermare) }, oreDaConfermare));
+        if (a === 'mio' && oreDaConfermare + noteDaConsegnare > 0) {
+          b.append(el('span', { class: 'conta', title: [oreDaConfermare ? T.reg_mancano(oreDaConfermare) : null,
+            noteDaConsegnare ? T.da_consegnare_titolo : null].filter(Boolean).join(' · ') }, oreDaConfermare + noteDaConsegnare));
         }
         return b;
       }));
@@ -383,7 +384,10 @@
       const b = el('button', { class: 'scheda-btn', type: 'button', 'aria-current': s === att ? 'page' : null,
         onclick: () => { location.hash = s.id; } }, T[s.tc && collaboratore() ? s.tc : s.t]);
       if (s.id === 'richieste' && daDecidere > 0 && gestore()) b.append(el('span', { class: 'conta' }, daDecidere));
-      if (s.id === 'note' && noteDaApprovare > 0 && gestore()) b.append(el('span', { class: 'conta' }, noteDaApprovare));
+      if (s.id === 'note' && noteDaApprovare + tariffeDaConfermare > 0 && gestore()) {
+        b.append(el('span', { class: 'conta' }, noteDaApprovare + tariffeDaConfermare));
+      }
+      if (s.id === 'spese' && noteDaConsegnare > 0) b.append(el('span', { class: 'conta', title: T.da_consegnare_titolo }, noteDaConsegnare));
       if (s.id === 'ore' && oreDaConfermare > 0) b.append(el('span', { class: 'conta', title: T.reg_mancano(oreDaConfermare) }, oreDaConfermare));
       nav.append(b);
     }
@@ -485,7 +489,12 @@
       try { registroMio = await rpc('registro_mie'); oreDaConfermare = registroMio.attivo ? registroMio.da_confermare.length : 0; }
       catch (e) { oreDaConfermare = 0; }
     }
+    // migrazione 53: le proprie note con spese dei mesi passati, dove la società ha un giorno di consegna
+    if (puoNoteSpese()) {
+      try { noteDaConsegnare = (await rpc('note_da_consegnare')).filter(x => x.scadenza).length; } catch (e) { noteDaConsegnare = 0; }
+    }
     if (!gestore()) return;
+    try { tariffeDaConfermare = (await rpc('veicoli_da_confermare')).length; } catch (e) { tariffeDaConfermare = 0; }
     try {
       const r = await rpc('richieste_elenco', { solo_stato: 'richiesta' });
       daDecidere = r.filter(x => x.puoi_decidere || x.puoi_decidere_rinuncia).length;
@@ -1920,9 +1929,21 @@
     const msg = el('p', { class: 'msg', role: 'status' });
     const invia = el('button', { class: 'btn primary', type: 'submit' }, T.trasf_segnala);
     const oggiS = oggi();
+    // migrazione 53: dalla trasferta si apre la sua nota spese (solo chi fa note spese: non i collaboratori)
+    const conNote = puoNoteSpese();
+    const notaDellaTrasferta = async t => {
+      try {
+        const ammesse = await rpc('note_societa');
+        const soc = ammesse.includes(profilo.persona.societa) ? profilo.persona.societa : ammesse[0];
+        if (!soc) throw new Error('societa_non_ammessa');
+        const nuova = await notaNuova(soc, T.trasf_nota_titolo(t.luogo, data(t.dal)), t.id);
+        vaiANota(nuova.id);
+      } catch (e) { errore(e); }
+    };
     metti(main,
       el('div', { class: 'sezione-testa' }, el('h1', {}, T.sez_trasferte)),
       el('p', { class: 'spiega' }, T.trasf_spiega),
+      conNote ? el('p', { class: 'spiega' }, T.trasf_nota_spiega) : null,
       el('form', { class: 'card', onsubmit: async e => {
         e.preventDefault();
         invia.disabled = true; msg.textContent = T.verifico; msg.className = 'msg';
@@ -1937,10 +1958,13 @@
           campo(T.disp_dal, dal), campo(T.disp_al, al), campo(T.trasf_luogo, luogo), campo(T.trasf_evento, evento, null, 'largo')),
         el('div', { class: 'azioni-modulo' }, invia, msg)),
       el('div', { class: 'card' }, el('h3', {}, T.trasf_elenco),
-      tabella([T.periodo, T.trasf_luogo, T.trasf_evento, ''], lista.map(t => el('tr', {},
+      tabella([T.periodo, T.trasf_luogo, T.trasf_evento, conNote ? T.trasf_note : null, ''].filter(x => x !== null), lista.map(t => el('tr', {},
         el('td', {}, T.dal_al(data(t.dal), data(t.al))),
         el('td', {}, t.luogo),
         el('td', {}, t.evento || ''),
+        conNote ? el('td', {}, (t.note || []).map(x => el('button', { class: 'btn piccolo link', type: 'button', onclick: () => vaiANota(x.id) },
+          `${T.nota_n(x.numero)} · ${T['nota_' + x.stato] || x.stato}`)),
+          !(t.note || []).length ? el('button', { class: 'btn piccolo', type: 'button', onclick: () => notaDellaTrasferta(t) }, T.trasf_nota_btn) : null) : null,
         el('td', { class: 'azioni' }, t.al >= oggiS
           ? conConferma(T.ritira, T.conferma_ritira_trasf, async () => {
               try { await rpc('ritira_trasferta', { tid: t.id }); avviso(T.trasf_ritirata); mostraSezione(); } catch (e) { errore(e); }
@@ -2169,6 +2193,7 @@
       scadenza_contratto: el('input', { type: 'date', value: p.scadenza_contratto || '', disabled: !modifica }),
       attivo: el('input', { type: 'checkbox', checked: p.attivo !== false, disabled: !modifica }),
       diritto: el('input', { type: 'number', step: '0.5', min: '0', value: p.diritto_ferie_annuo ?? '', disabled: !modifica }),
+      comune_sede: el('input', { type: 'text', value: p.comune_sede || '', maxlength: '80', disabled: !modifica }),
     };
     const ore = (p.ore_settimana || [8, 8, 8, 8, 8, 0, 0]).map((h, i) =>
       el('input', { type: 'number', min: '0', max: '24', step: '0.25', value: String(Number(h)),
@@ -2180,8 +2205,11 @@
     let tuttiCodici = false;
     const altriCodici = el('button', { class: 'btn piccolo link largo', type: 'button',
       onclick: () => { tuttiCodici = true; perSocieta(); } }, T.altri_codici);
+    // migrazione 53: il comune della sede di lavoro, per le note spese delle società italiane
+    const cComune = campo(T.comune_sede, f.comune_sede, T.comune_sede_aiuto);
     const perSocieta = () => {
       const acc = f.rapporto.value === 'accesso';
+      cComune.hidden = f.rapporto.value !== 'dipendente' || ((societa.find(x => x.id === f.societa.value) || {}).paese !== 'IT' && !f.comune_sede.value.trim());
       for (const x of codici) x.c.hidden = acc || !(tuttiCodici || f.societa.value === x.soc || f[x.k].value.trim());
       altriCodici.hidden = !modifica || acc || codici.every(x => !x.c.hidden);
     };
@@ -2232,6 +2260,7 @@
           scadenza_contratto: f.rapporto.value === 'dipendente' && f.tipo_contratto.value === 'determinato'
             ? f.scadenza_contratto.value : '',
           attivo: f.attivo.checked, diritto_ferie_annuo: f.diritto.value,
+          comune_sede: f.rapporto.value === 'dipendente' ? f.comune_sede.value : '',
           ore_settimana: ore.map(i => Number(i.value || 0)) } });
         avviso(T.salvato);
         elencoPersone = await rpc('persone_elenco');
@@ -2246,7 +2275,7 @@
         campo(T.rapporto, f.rapporto, null, 'largo'), notaAutonomo,
         cQualifica,
         campo(T.societa, f.societa), cPiva,
-        ...codici.map(x => x.c), altriCodici, cAss,
+        ...codici.map(x => x.c), altriCodici, cComune, cAss,
         cContratto, cScadenza,
         cCess,
         el('label', { class: 'campo spunta' }, f.attivo, T.attivo),
@@ -3808,8 +3837,12 @@
   // gli stessi codici di hr.categorie_spesa
   const CATEGORIE_SPESA = ['ristorante', 'hotel', 'aereo', 'treno', 'trasporto_pubblico', 'taxi', 'noleggio_auto',
     'carburante', 'pedaggio', 'parcheggio', 'chilometri', 'telefono', 'materiali', 'altro'];
-  // Italia: esenti per il dipendente solo se pagate in modo tracciabile (art. 51 c. 5 TUIR)
-  const TRACCIABILI_IT = ['ristorante', 'hotel', 'aereo', 'treno', 'trasporto_pubblico', 'taxi', 'noleggio_auto'];
+  // Italia: esenti per il dipendente solo se pagate in modo tracciabile (art. 51 c. 5 TUIR). Dal 2025 solo vitto,
+  // alloggio e taxi/NCC; treni, aerei e bus no (circolare 15/E del 22/12/2025; hr.categorie_spesa.tracciabile_it, migrazione 53)
+  const TRACCIABILI_IT = ['ristorante', 'hotel', 'taxi'];
+  // spese di trasferta (hr.categorie_spesa.fisco_it = 'trasferta'): in Italia serve la città, perché nel comune
+  // della sede di lavoro sono imponibili (migrazione 53)
+  const TRASFERTA_IT = ['ristorante', 'hotel', 'noleggio_auto', 'carburante', 'pedaggio', 'parcheggio'];
   const VALUTA_SOCIETA = { IT: 'EUR', CH: 'CHF', UK: 'GBP', US: 'USD' };
   const VALUTE = ['EUR', 'CHF', 'GBP', 'USD', 'DKK', 'SEK', 'NOK', 'PLN', 'CZK', 'HUF', 'RON', 'JPY', 'CAD', 'AUD', 'AED'];
   const PAESI = ['IT', 'CH', 'GB', 'US', 'FR', 'DE', 'ES', 'PT', 'NL', 'BE', 'AT', 'IE', 'DK', 'SE', 'NO', 'PL', 'CZ', 'GR', 'AE'];
@@ -3835,6 +3868,11 @@
     `${r.aliquota != null ? num4(r.aliquota) + '%' : '?'}: ${r.imposta != null ? soldi(r.imposta, valuta) : '–'}`),
     esente ? `${T.esente_breve} ${soldi(esente, valuta)}` : null].filter(Boolean).join(' · ');
   let noteDaApprovare = 0;
+  // migrazione 53: tariffe chilometriche da confermare (ufficio personale) e proprie note da consegnare
+  let tariffeDaConfermare = 0, noteDaConsegnare = 0;
+  // una nota da aprire appena si arriva alle note spese (dalla pagina delle trasferte)
+  let notaDaAprire = null;
+  const vaiANota = id => { notaDaAprire = id; if (location.hash === '#spese') mostraSezione(); else location.hash = 'spese'; };
 
   // funzione sul server (Edge Function): l'errore arriva come { errore: '...' }
   async function funzione(nome, corpo) {
@@ -3885,8 +3923,10 @@
   const chiaveNota = soc => `eb-hr-nota-spese-${profilo.persona ? profilo.persona.id : ''}-${soc}`;
   const leggiNota = soc => { try { return localStorage.getItem(chiaveNota(soc)); } catch (e) { return null; } };
   const ricordaNota = (soc, id) => { try { localStorage.setItem(chiaveNota(soc), id); } catch (e) { /* solo comodità */ } };
-  async function notaNuova(soc, titolo) {
-    const id = await rpc('nota_crea', { soc, titolo: (titolo || '').trim() || titoloNota(soc), valuta: VALUTA_SOCIETA[soc] || 'EUR' });
+  async function notaNuova(soc, titolo, trasferta) {
+    // la trasferta (migrazione 53) si manda solo se c'è: senza, la chiamata è quella di prima
+    const id = await rpc('nota_crea', Object.assign({ soc, titolo: (titolo || '').trim() || titoloNota(soc), valuta: VALUTA_SOCIETA[soc] || 'EUR' },
+      trasferta ? { trasferta } : {}));
     elencoNote = await rpc('note_elenco', { solo: 'mie' });
     return elencoNote.find(n => n.id === id) || { id, valuta: VALUTA_SOCIETA[soc] || 'EUR', societa: soc, titolo: titolo || titoloNota(soc) };
   }
@@ -3924,7 +3964,7 @@
     const dati = { id: sid, nota_id: nota.id, letta: l, confermata: false };
     if (l.leggibile) {
       Object.assign(dati, { data: l.data, categoria: l.categoria, descrizione: descrizioneLetta(l), esercente: l.esercente,
-        paese: l.paese, importo: l.totale, valuta: l.valuta || nota.valuta, iva: l.iva,
+        citta: l.citta || null, paese: l.paese, importo: l.totale, valuta: l.valuta || nota.valuta, iva: l.iva,
         pagato_con: l.pagamento === 'contanti' ? 'contanti' : l.pagamento === 'carta' ? 'carta_personale' : null,
         iva_righe: l.righe_iva && l.righe_iva.length ? l.righe_iva : null, importo_esente: l.esente ?? null });
       if (dati.valuta !== nota.valuta) {
@@ -4242,8 +4282,10 @@
 
   async function vistaSpese(main) {
     // estratti_elenco dice anche dove l'estratto conto della carta vale come giustificativo (migrazione 24)
-    const [note, ammesse, veicoli, est] = await Promise.all([rpc('note_elenco', { solo: 'mie' }), rpc('note_societa'), rpc('veicoli_elenco'),
-      rpc('estratti_elenco').catch(() => null)]);
+    // migrazione 53: le proprie note da consegnare e le proprie trasferte (per legarle a una nota nuova)
+    const [note, ammesse, veicoli, est, daConsegnare, trasferte] = await Promise.all([rpc('note_elenco', { solo: 'mie' }), rpc('note_societa'),
+      rpc('veicoli_elenco'), rpc('estratti_elenco').catch(() => null), rpc('note_da_consegnare').catch(() => []),
+      rpc('trasferte_elenco').catch(() => [])]);
     elencoNote = note;
     if (!ammesse.length) { metti(main, el('p', { class: 'vuoto' }, T.motivo_non_autorizzato)); return; }
     if (!ammesse.includes(socSpese)) {
@@ -4270,12 +4312,19 @@
       if (titoloNuova.value === titoloNuova.dataset.proposto) titoloNuova.value = titoloNuova.dataset.proposto = titoloNota(socNuova.value);
     } }, ammesse.map(x => el('option', { value: x, selected: x === socSpese }, `${nomeSocieta(x)} · ${VALUTA_SOCIETA[x] || 'EUR'}`)));
     titoloNuova.dataset.proposto = titoloNuova.value;
+    // la trasferta della nota (migrazione 53): il titolo proposto diventa quello della trasferta
+    const trasfNuova = el('select', { 'aria-label': T.trasferta_nota, onchange: () => {
+      const t = trasferte.find(x => x.id === trasfNuova.value);
+      const proposto = t ? T.trasf_nota_titolo(t.luogo, data(t.dal)) : titoloNota(ammesse.length > 1 ? socNuova.value : socSpese);
+      if (titoloNuova.value === titoloNuova.dataset.proposto) titoloNuova.value = titoloNuova.dataset.proposto = proposto;
+    } }, el('option', { value: '' }, T.nessuna_trasferta),
+      trasferte.map(t => el('option', { value: t.id }, `${t.luogo} · ${T.dal_al(data(t.dal), data(t.al))}`)));
     const formNuova = el('form', { class: 'azioni-modulo', hidden: true, style: 'justify-content:center;align-items:flex-end;margin:10px 0 0',
       onsubmit: async e => {
         e.preventDefault();
         try {
           const soc = ammesse.length > 1 ? socNuova.value : socSpese;
-          const n = await notaNuova(soc, titoloNuova.value);
+          const n = await notaNuova(soc, titoloNuova.value, trasfNuova.value || null);
           // la pagina passa alla società della nota nuova, che diventa la nota delle ricevute
           socSpese = soc; ricordaSoc(soc); ricordaNota(soc, n.id);
           avviso(T.nota_creata(n.titolo || titoloNuova.value));
@@ -4284,6 +4333,7 @@
       } },
       ammesse.length > 1 ? el('label', { class: 'campo', style: 'flex:0 1 auto;margin:0' }, T.societa, socNuova) : null,
       el('label', { class: 'campo', style: 'flex:1;min-width:200px;max-width:360px;margin:0' }, T.titolo_campo, titoloNuova),
+      trasferte.length ? el('label', { class: 'campo', style: 'flex:0 1 auto;margin:0' }, T.trasferta_nota, trasfNuova) : null,
       el('button', { class: 'btn primary', type: 'submit' }, T.crea_nota),
       el('button', { class: 'btn', type: 'button', onclick: () => { formNuova.hidden = true; } }, T.annulla));
     // le foto passano prima dal ritaglio (controllaFoto); i PDF e le schermate no
@@ -4332,7 +4382,19 @@
         coda),
       el('div', { class: 'card' }, el('h2', {}, T.mie_note), tabellaNote(note, false)),
       el('div', { class: 'card' }, el('h2', {}, T.miei_veicoli), elencoVeicoli(veicoli)));
+    // migrazione 53: note con spese dei mesi passati ancora da inviare, con la scadenza se la società ha un
+    // giorno di consegna
+    if (daConsegnare.length) {
+      main.querySelector('.sezione-testa').after(el('div', { class: 'card evidenza' }, el('h3', { style: 'margin-top:0' }, T.da_consegnare_titolo),
+        daConsegnare.map(x => el('div', { class: 'azioni-modulo', style: 'margin:6px 0' },
+          el('span', { style: 'flex:1' }, T.da_consegnare_mie(x.titolo || T.nota_n(x.numero), meseAnno(x.mese)),
+            x.scadenza ? el('span', { class: 'sotto' + (x.in_ritardo ? ' attenzione' : '') },
+              x.in_ritardo ? T.scaduta_il(data(x.scadenza)) : T.entro_il(data(x.scadenza))) : null),
+          el('button', { class: 'btn piccolo primary', type: 'button', onclick: () => apriNota(x.id) }, T.apri)))));
+    }
+    if (notaDaAprire) { const x = notaDaAprire; notaDaAprire = null; apriNota(x); }
   }
+  const meseAnno = m => (m ? new Date(m + '-01T00:00:00').toLocaleDateString(loc(), { month: 'long', year: 'numeric' }) : '');
 
   // ---------------------------------------------------------- veicoli
   function moduloVeicolo(dopo) {
@@ -4363,12 +4425,15 @@
   }
   function elencoVeicoli(veicoli) {
     const box = el('div', {});
+    // migrazione 53: la tariffa proposta vale (provvisoria) finché l'ufficio personale non la conferma
     const righe = veicoli.filter(v => v.attivo).map(v => el('tr', {},
       el('td', {}, v.descrizione, v.targa ? el('span', { class: 'sotto' }, v.targa) : null),
-      el('td', { class: 'num' }, `${num4(v.tariffa)} ${v.valuta}/${v.unita}`),
+      el('td', { class: 'num' }, `${num4(v.tariffa_effettiva ?? v.tariffa)} ${v.valuta}/${v.unita}`,
+        v.da_confermare ? el('span', { class: 'sotto attenzione' }, T.tariffa_in_attesa)
+          : v.confermata_il ? el('span', { class: 'sotto' }, T.tariffa_confermata_d(data(v.confermata_il))) : null),
       el('td', { class: 'azioni' }, conConferma(T.disattiva, T.conferma_disattiva, async () => {
         try {
-          await rpc('veicolo_salva', { dati: Object.assign({}, v, { attivo: false }) });
+          await rpc('veicolo_salva', { dati: { id: v.id, attivo: false } });
           mostraSezione();
         } catch (e) { errore(e); }
       }))));
@@ -4647,15 +4712,88 @@
   }
   // tutti i file di una spesa: la ricevuta e gli altri (in commessa_estratto «allegati» sono solo i nomi)
   const fileDi = s => [s.ricevuta, ...(s.allegati || []).map(a => (a && a.file) || a)].filter(Boolean);
+  // pasto con clienti o fornitori pagato in contanti: per il dipendente resta rappresentanza (esente), ma dal 2025
+  // l'azienda non può dedurlo (art. 108 TUIR); il testo lo dice al posto di «non esente»
+  const testoAvviso = (a, s) => (a === 'diversa_da_ricevuta' && s && s.letta && s.letta.fonte === 'estratto' ? T.avv_diversa_da_estratto
+    : a === 'contanti_italia' && s && s.ospiti_esterni ? T.avv_contanti_rappresentanza : T['avv_' + a]) || a;
   const chipAvviso = (a, s) => el('span', { class: 'chip ' + (a === 'da_confermare' ? 'info'
-    : a === 'doppia' || a === 'contanti_italia' || a === 'serve_ricevuta' ? 'neg' : '') },
-    (a === 'diversa_da_ricevuta' && s && s.letta && s.letta.fonte === 'estratto' ? T.avv_diversa_da_estratto : T['avv_' + a]) || a);
+    : a === 'doppia' || a === 'contanti_italia' || a === 'serve_ricevuta' ? 'neg' : '') }, testoAvviso(a, s));
+  // trattamento fiscale delle spese nelle note della SRL (hr._fisco_spesa, migrazione 53): esente, imponibile,
+  // da verificare o non rimborsata, con i motivi
+  const motiviFisco = f => (f && f.motivi || []).map(m => T['fm_' + m] || m).join(', ');
+  const fiscoChip = f => (f ? el('span', { class: 'chip fisco-' + f.esito, title: motiviFisco(f) || null },
+    `${T['fisco_' + f.esito] || f.esito}${f.motivi && f.motivi.length ? ': ' + motiviFisco(f) : ''}`) : null);
+  const fiscoTesto = f => (f ? `${T['fisco_' + f.esito] || f.esito}${f.motivi && f.motivi.length ? ' · ' + motiviFisco(f) : ''}` : '');
+  // come hr._comune_norm: minuscole, senza accenti né apostrofi, senza la provincia tra parentesi
+  const comuneNorm = x => String(x || '').toLowerCase().replace(/[àáâä]/g, 'a').replace(/[èéêë]/g, 'e').replace(/[ìíîï]/g, 'i')
+    .replace(/[òóôö]/g, 'o').replace(/[ùúûü]/g, 'u').replace(/['’]/g, ' ').replace(/\s*\(.*\)\s*/g, ' ').replace(/\s+/g, ' ').trim();
+
+  // Percorso in auto per il rimborso chilometrico (funzione «percorso», migrazione 53): se il servizio è attivo
+  // (chiave di OpenRouteService nei segreti), una volta per sessione; altrimenti i km si scrivono a mano
+  let statoPercorso = null;
+  const percorsoAttivo = () => (statoPercorso = statoPercorso || funzione('percorso', { azione: 'stato' })
+    .then(r => !!(r && r.attivo)).catch(() => { statoPercorso = null; return false; }));
+  const KM_MI = 1.609344;
+  // la piantina: tessere di OpenStreetMap e la linea del percorso in un SVG che si adatta alla larghezza
+  // (nessuna libreria). Le tessere arrivano da tile.openstreetmap.org, con l'attribuzione richiesta.
+  function mappaPercorso(p) {
+    const W = 640, H = 300, MARGINE = 30, TS = 256, NS = 'http://www.w3.org/2000/svg';
+    const sv = (tag, attrs) => { const x = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) x.setAttribute(k, v); return x; };
+    const punti = (p.linea && p.linea.length > 1 ? p.linea : [p.da, p.a]).filter(x => Array.isArray(x) && x.length === 2);
+    const px = (lat, lon, z) => {
+      const n = TS * 2 ** z, sn = Math.sin(Math.max(-85, Math.min(85, lat)) * Math.PI / 180);
+      return [(lon + 180) / 360 * n, (0.5 - Math.log((1 + sn) / (1 - sn)) / (4 * Math.PI)) * n];
+    };
+    const ambito = z => { const xy = punti.map(([la, lo]) => px(la, lo, z)), xs = xy.map(q => q[0]), ys = xy.map(q => q[1]);
+      return { xy, x1: Math.min(...xs), x2: Math.max(...xs), y1: Math.min(...ys), y2: Math.max(...ys) }; };
+    let z = 16, b = ambito(z);
+    while (z > 2 && (b.x2 - b.x1 > W - 2 * MARGINE || b.y2 - b.y1 > H - 2 * MARGINE)) b = ambito(--z);
+    const x0 = (b.x1 + b.x2) / 2 - W / 2, y0 = (b.y1 + b.y2) / 2 - H / 2, giro = 2 ** z;
+    const svg = sv('svg', { viewBox: `0 0 ${W} ${H}`, class: 'mappa', role: 'img', 'aria-label': T.mappa_titolo(p.partenza || '', p.arrivo || '') });
+    for (let tx = Math.floor(x0 / TS); tx <= Math.floor((x0 + W) / TS); tx++) {
+      for (let ty = Math.max(0, Math.floor(y0 / TS)); ty <= Math.min(giro - 1, Math.floor((y0 + H) / TS)); ty++) {
+        svg.append(sv('image', { href: `https://tile.openstreetmap.org/${z}/${((tx % giro) + giro) % giro}/${ty}.png`,
+          x: tx * TS - x0, y: ty * TS - y0, width: TS, height: TS }));
+      }
+    }
+    const linea = b.xy.map(q => `${(q[0] - x0).toFixed(1)},${(q[1] - y0).toFixed(1)}`).join(' ');
+    svg.append(sv('polyline', { points: linea, class: 'mappa-alone' }), sv('polyline', { points: linea, class: 'mappa-linea' }));
+    const segno = (q, c) => sv('circle', { cx: (q[0] - x0).toFixed(1), cy: (q[1] - y0).toFixed(1), r: 7, class: c });
+    svg.append(segno(b.xy[0], 'mappa-da'), segno(b.xy[b.xy.length - 1], 'mappa-a'));
+    return el('figure', { class: 'mappa-box' }, svg,
+      el('figcaption', {}, '© ', el('a', { href: 'https://www.openstreetmap.org/copyright', target: '_blank', rel: 'noopener' }, 'OpenStreetMap'),
+        ' · OpenRouteService'));
+  }
+  // conferma della tariffa chilometrica di un veicolo (ufficio personale, migrazione 53)
+  function confermaTariffa(v, dopo) {
+    const t = el('input', { type: 'number', step: '0.0001', min: '0.0001', max: '9.9999', value: v.tariffa_proposta ?? v.tariffa ?? '',
+      'aria-label': T.tariffa_proposta_lbl, style: 'width:110px' });
+    return el('div', { class: 'azioni-modulo', style: 'margin:4px 0' },
+      el('span', {}, el('strong', {}, `${v.persona ? v.persona + ' · ' : ''}${v.descrizione}${v.targa ? ' · ' + v.targa : ''}`),
+        el('span', { class: 'sotto' }, [v.tariffa != null && v.tariffa_proposta != null ? T.tariffa_attuale(`${num4(v.tariffa)} ${v.valuta}/${v.unita}`) : null,
+          Number(v.spese_in_attesa) ? T.spese_in_attesa_n(Number(v.spese_in_attesa)) : null].filter(Boolean).join(' · '))),
+      t, el('span', {}, `${v.valuta}/${v.unita}`),
+      el('button', { class: 'btn piccolo primary', type: 'button', onclick: async e => {
+        e.target.disabled = true;
+        try {
+          const r = await rpc('veicolo_conferma', { vid: v.id, tariffa: t.value });
+          avviso(T.tariffa_confermata_ok(Number(r && r.ricalcolate) || 0));
+          await contaDaDecidere();
+          await dopo();
+        } catch (x) { errore(x); e.target.disabled = false; }
+      } }, T.conferma_tariffa));
+  }
 
   async function apriNota(id, opz) {
     opz = opz || {};
-    let n, veicoli = [], ammesseNote = [];
+    let n, veicoli = [], ammesseNote = [], trasferte = [], tariffeNota = [];
     try {
       n = await rpc('nota_dettaglio', { nid: id });
+      // migrazione 53: le proprie trasferte (per legare la nota) e, per chi approva, le tariffe da confermare
+      if (n.modificabile) trasferte = await rpc('trasferte_elenco').catch(() => []);
+      if (n.puoi_decidere && n.spese.some(s => s.categoria === 'chilometri' && !s.tariffa_confermata)) {
+        tariffeNota = (await rpc('veicoli_da_confermare').catch(() => [])).filter(v => n.spese.some(s => s.veicolo_id === v.id));
+      }
       // l'elenco dei colleghi serve solo a scegliere i «Colleghi presenti»: se manca, si scrivono a mano
       if (n.modificabile) [veicoli, ammesseNote, elencoColleghi] = await Promise.all([rpc('veicoli_elenco'), rpc('note_societa'),
         rpc('colleghi_elenco').catch(() => [])]);
@@ -4693,6 +4831,9 @@
     const tot = n.spese.reduce((a, s) => a + Number(s.importo_nota || 0), 0);
     const rimb = n.spese.filter(s => s.rimborsabile).reduce((a, s) => a + Number(s.importo_nota || 0), 0);
     const daConfermare = n.spese.filter(s => !s.confermata).length;
+    // note della SRL: quanto del rimborso è imponibile per il dipendente (migrazione 53)
+    const conFisco = n.societa_paese === 'IT' && n.spese.some(s => s.fisco);
+    const imponibile = n.spese.reduce((a, s) => a + Number((s.fisco && s.fisco.imponibile) || 0), 0);
     const corpo = el('div', {});
     const pannello = el('div', { class: 'pannello largo', role: 'dialog', 'aria-modal': 'true', 'aria-label': n.titolo },
       el('div', { class: 'pannello-testa' },
@@ -4740,6 +4881,14 @@
       el('button', { class: 'btn', type: 'button', disabled: !n.spese.length, onclick: () => csvNota(n) }, T.scarica_csv),
       el('button', { class: 'btn', type: 'button', disabled: !n.spese.length, onclick: () => stampaNota(n) }, T.stampa));
     const titolo = el('input', { type: 'text', value: n.titolo, maxlength: '120', disabled: !n.modificabile, 'aria-label': T.titolo_doc });
+    // la trasferta della nota (migrazione 53): le spese fuori dalle sue date vengono segnalate
+    const trasfOpz = [...trasferte];
+    if (n.trasferta && !trasfOpz.some(t => t.id === n.trasferta.id)) trasfOpz.unshift(n.trasferta);
+    const trasfTesto = t => `${t.luogo} · ${T.dal_al(data(t.dal), data(t.al))}${t.evento ? ' · ' + t.evento : ''}`;
+    const sceltaTrasf = n.modificabile && trasfOpz.length ? el('select', { onchange: e => rpc('nota_trasferta', { nid: id, trasferta: e.target.value || null })
+      .then(() => { avviso(T.trasferta_salvata); return aggiorna(); }).catch(errore) },
+      el('option', { value: '' }, T.nessuna_trasferta),
+      trasfOpz.map(t => el('option', { value: t.id, selected: !!n.trasferta && t.id === n.trasferta.id }, trasfTesto(t)))) : null;
     if (n.modificabile) titolo.addEventListener('change', () => rpc('nota_salva', { nid: id, titolo: titolo.value })
       .then(() => avviso(T.salvato)).catch(errore));
     corpo.append(el('div', { class: 'card' },
@@ -4748,8 +4897,12 @@
           n.inviata_il ? el('span', { class: 'sotto' }, T.inviata_il_d(data(n.inviata_il))) : null),
         el('div', { class: 'cifra' }, el('span', { class: 'sotto' }, T.totale), soldi(tot, n.valuta)),
         el('div', { class: 'cifra' }, el('span', { class: 'sotto' }, T.rimborsabile), soldi(rimb, n.valuta)),
+        conFisco ? el('div', { class: 'cifra' }, el('span', { class: 'sotto' }, T.imponibile_busta), soldi(imponibile, n.valuta)) : null,
         el('div', { class: 'cifra' }, el('span', { class: 'sotto' }, T.spese_col), String(n.spese.length))),
       n.modificabile ? campo(T.titolo_doc, titolo) : null,
+      sceltaTrasf ? campo(T.trasferta_nota, sceltaTrasf) : n.trasferta ? el('p', { class: 'spiega', style: 'margin:10px 0 0' },
+        el('strong', {}, T.trasferta_nota + ': '), trasfTesto(n.trasferta)) : null,
+      conFisco ? el('p', { class: 'spiega', style: 'margin:10px 0 0' }, T.fisco_spiega) : null,
       n.nota_decisione || n.decisa_il ? el('p', { class: 'letto', style: 'margin-top:12px' },
         n.decisa_il ? el('strong', {}, T.decisione_di(n.decisa_da_nome || '', data(n.decisa_il))) : null,
         n.nota_decisione ? ' — ' + n.nota_decisione : null) : null,
@@ -4767,6 +4920,8 @@
         T.nota_decisa(T['nota_' + esito]));
       corpo.append(el('div', { class: 'card' }, el('h3', {}, T.decisione),
         el('p', { class: 'spiega', style: 'margin:2px 0 8px' }, n.mia ? T.decidi_propria : T.decidi_spiega),
+        tariffeNota.length ? el('div', { class: 'avviso-riga' }, el('p', { style: 'margin:0 0 4px' }, T.tariffa_prima_di_approvare),
+          tariffeNota.map(v => confermaTariffa(v, () => aggiorna()))) : null,
         campo(T.motivo_nota, motivo),
         el('div', { class: 'azioni-modulo' },
           el('button', { class: 'btn pos', type: 'button', onclick: decidiNota('approvata') }, T.approva_nota),
@@ -4812,7 +4967,8 @@
           el('div', {},
             el('strong', {}, s.descrizione || s.esercente || T.da_completare),
             el('span', { class: 'sotto' }, [data(s.data), nomeCategoria(s.categoria),
-              s.categoria === 'chilometri' ? `${num(s.km)} ${s.unita || 'km'} · ${s.partenza || ''} → ${s.arrivo || ''}` : s.esercente,
+              s.categoria === 'chilometri' ? `${num(s.km)} ${s.unita || 'km'}${s.andata_ritorno ? ' (' + T.andata_ritorno.toLowerCase() + ')' : ''}`
+                + ` · ${s.partenza || ''} → ${s.arrivo || ''}` : [s.esercente, s.citta].filter(Boolean).join(', '),
               s.paese, s.pagato_con && s.categoria !== 'chilometri' ? T['pag_' + s.pagato_con] : null].filter(Boolean).join(' · ')),
             s.estratto ? el('span', { class: 'sotto' }, T.da_estratto(s.estratto.emittente, s.estratto.riga)) : null,
             (s.ospiti_interni || s.ospiti_esterni || s.cliente) ? el('span', { class: 'sotto' },
@@ -4822,7 +4978,7 @@
             s.commessa ? el('span', { class: 'sotto' }, `${T.commessa}: ${s.commessa}` + (s.rifatturabile ? '' : ` · ${T.non_rifatturabile}`)) : null,
             s.iva_righe || s.importo_esente ? el('span', { class: 'sotto' }, `${T.iva_col} ${ivaTesto(s.iva_righe, s.valuta, s.importo_esente)}`)
               : s.iva != null ? el('span', { class: 'sotto' }, `${T.iva_col} ${soldi(s.iva, s.valuta)}`) : null,
-            el('div', {}, (s.avvisi || []).map(a => chipAvviso(a, s))),
+            el('div', {}, (s.avvisi || []).map(a => chipAvviso(a, s)), fiscoChip(s.fisco)),
             s.commento ? el('p', { class: 'commento' }, (s.da_correggere ? T.da_correggere_txt + ': ' : '') + s.commento) : null),
           el('div', { class: 'destra' },
             el('div', { class: 'importo' }, importi[0]), importi[1] ? el('span', { class: 'sotto' }, '= ' + importi[1]) : null,
@@ -4944,6 +5100,9 @@
         CATEGORIE_SPESA.map(c => el('option', { value: c, selected: c === s.categoria }, nomeCategoria(c)))),
       descrizione: el('input', { type: 'text', value: s.descrizione || '', maxlength: '300', required: true, placeholder: T.motivo_ph }),
       esercente: el('input', { type: 'text', value: s.esercente || '', maxlength: '120' }),
+      // la città: quella della spesa, altrimenti il luogo del movimento dell'estratto conto (se la spesa viene da lì)
+      citta: el('input', { type: 'text', maxlength: '80',
+        value: s.citta || (s.estratto && s.estratto.movimento && s.estratto.movimento.luogo) || '' }),
       paese: el('input', { type: 'text', value: s.paese || paeseSocieta(n.societa_id) || '', maxlength: '2', list: 'lista-paesi',
         autocapitalize: 'characters', pattern: '[A-Za-z]{2}' }),
       importo: el('input', { type: 'number', step: '0.01', value: s.importo ?? '' }),
@@ -4961,16 +5120,76 @@
       rifatt: el('input', { type: 'checkbox', checked: s.rifatturabile !== false }),
       veicolo: el('select', {}, veicoli.filter(v => v.attivo || v.id === s.veicolo_id).map(v =>
         el('option', { value: v.id, selected: v.id === s.veicolo_id }, `${v.descrizione}${v.targa ? ' · ' + v.targa : ''}`))),
-      partenza: el('input', { type: 'text', value: s.partenza || '', maxlength: '200' }),
-      arrivo: el('input', { type: 'text', value: s.arrivo || '', maxlength: '200' }),
-      km: el('input', { type: 'number', step: '0.1', min: '0.1', value: s.km ?? '' }),
+      partenza: el('input', { type: 'text', value: s.partenza || '', maxlength: '200', placeholder: T.indirizzo_ph, list: 'lista-partenza', autocomplete: 'off' }),
+      arrivo: el('input', { type: 'text', value: s.arrivo || '', maxlength: '200', placeholder: T.indirizzo_ph, list: 'lista-arrivo', autocomplete: 'off' }),
+      // la distanza di sola andata; con «Andata e ritorno» la spesa vale il doppio (migrazione 53)
+      km: el('input', { type: 'number', step: '0.1', min: '0.1',
+        value: s.km != null ? (s.andata_ritorno ? Math.round(Number(s.km) / 2 * 100) / 100 : s.km) : '' }),
+      ar: el('input', { type: 'checkbox', checked: !!s.andata_ritorno }),
     };
     let fonte = s.cambio_fonte || null;
     const cCambio = campo('', f.cambio);
     const cOspiti = [sceltaColleghi(f.interni), campo(T.ospiti_esterni, f.esterni)];
-    const normali = [campo(T.esercente, f.esercente), campo(T.paese, f.paese), campo(T.importo, f.importo),
+    const normali = [campo(T.esercente, f.esercente), campo(T.citta, f.citta), campo(T.paese, f.paese), campo(T.importo, f.importo),
       campo(T.valuta, f.valuta), cCambio, campo(T.iva, f.iva), campo(T.pagato_con, f.pagato)];
-    const chilometri = [campo(T.veicolo, f.veicolo), campo(T.partenza, f.partenza), campo(T.arrivo, f.arrivo), campo(T.km, f.km)];
+    // percorso in auto (funzione «percorso», migrazione 53): indirizzi con i suggerimenti, «Calcola il percorso»
+    // riempie i km e mostra la piantina; senza il servizio i km si scrivono a mano
+    let percorso = s.percorso || null;
+    let percorsoDi = percorso ? [(s.partenza || '').trim(), (s.arrivo || '').trim()] : null;
+    let conPercorso = false;
+    const coord = { partenza: null, arrivo: null }, suggeriti = {};
+    const listaDa = el('datalist', { id: 'lista-partenza' }), listaA = el('datalist', { id: 'lista-arrivo' });
+    const percorsoValido = () => !!percorso && !!percorsoDi && percorsoDi[0] === f.partenza.value.trim() && percorsoDi[1] === f.arrivo.value.trim();
+    const inUnita = km => { const v = veicolo(); return v && v.unita === 'mi' ? km / KM_MI : km; };
+    const statoP = el('span', { class: 'aiuto', role: 'status' });
+    const boxMappa = el('div', {});
+    const bCalcola = el('button', { class: 'btn', type: 'button', hidden: true }, T.calcola_percorso);
+    const disegnaPercorso = () => {
+      bCalcola.hidden = !conPercorso;
+      const ok = percorsoValido();
+      if (ok) { statoP.textContent = T.percorso_calcolato(num(inUnita(Number(percorso.km))), (veicolo() || {}).unita || 'km'); statoP.className = 'aiuto'; }
+      else if (percorso) { statoP.textContent = T.percorso_cambiato; statoP.className = 'aiuto attenzione'; }
+      else { statoP.textContent = conPercorso ? '' : T.percorso_manuale; statoP.className = 'aiuto'; }
+      if (!ok) { metti(boxMappa, ); delete boxMappa.dataset.id; }
+      else if (boxMappa.dataset.id !== percorso.id) { metti(boxMappa, mappaPercorso(percorso)); boxMappa.dataset.id = percorso.id; }
+    };
+    const suggerisci = (input, lista, chiave) => {
+      let attesa = null;
+      input.addEventListener('input', () => {
+        coord[chiave] = suggeriti[input.value] || null;
+        disegnaPercorso();
+        clearTimeout(attesa);
+        if (!conPercorso || coord[chiave] || input.value.trim().length < 4) return;
+        attesa = setTimeout(async () => {
+          try {
+            const r = await funzione('percorso', { azione: 'cerca', testo: input.value.trim() });
+            const ris = (r && r.risultati) || [];
+            ris.forEach(x => { suggeriti[x.etichetta] = [x.lat, x.lon]; });
+            metti(lista, ris.map(x => el('option', { value: x.etichetta })));
+          } catch (e) { /* senza suggerimenti si scrive l'indirizzo intero */ }
+        }, 450);
+      });
+    };
+    suggerisci(f.partenza, listaDa, 'partenza');
+    suggerisci(f.arrivo, listaA, 'arrivo');
+    bCalcola.addEventListener('click', async () => {
+      const da = f.partenza.value.trim(), a = f.arrivo.value.trim();
+      const vuoti = [[f.partenza, da], [f.arrivo, a]].filter(([, v]) => !v);
+      if (vuoti.length) { vuoti.forEach(([c]) => c.closest('.campo').classList.add('manca')); vuoti[0][0].focus(); return; }
+      bCalcola.disabled = true; statoP.textContent = T.calcolo_percorso; statoP.className = 'aiuto';
+      try {
+        percorso = await funzione('percorso', { azione: 'percorso', partenza: da, arrivo: a, da: coord.partenza, a: coord.arrivo });
+        percorsoDi = [da, a];
+        f.km.value = Math.round(inUnita(Number(percorso.km)) * 10) / 10;
+        disegnaPercorso(); aggiorna();
+      } catch (x) { statoP.textContent = messaggioErrore(x); statoP.className = 'aiuto errore'; }
+      finally { bCalcola.disabled = false; }
+    });
+    const cKm = campo(T.km_tratta, f.km);
+    const chilometri = [campo(T.veicolo, f.veicolo), campo(T.partenza, f.partenza), campo(T.arrivo, f.arrivo),
+      el('div', { class: 'campo largo percorso' }, el('div', { class: 'azioni-modulo', style: 'margin:0' }, bCalcola, statoP), boxMappa),
+      cKm, el('label', { class: 'campo spunta' }, f.ar, T.andata_ritorno),
+      el('p', { class: 'spiega largo', style: 'margin:0' }, T.casa_lavoro)];
     const risultato = el('p', { class: 'anteprima largo' });
     const cCommessa = campo(T.commessa, f.commessa);
     const cRifatt = el('label', { class: 'campo spunta' }, f.rifatt, T.rifatturabile_lbl);
@@ -4996,9 +5215,10 @@
       cCambio.firstChild.textContent = T.cambio_etichetta(val, n.valuta);
       risultato.textContent = '';
       if (km) {
-        const v = veicolo();
-        if (v && f.km.value) risultato.textContent = T.km_per_tariffa(num(f.km.value), v.unita, num4(v.tariffa),
-          soldi(Math.round(Number(f.km.value) * Number(v.tariffa) * 100) / 100, v.valuta));
+        const v = veicolo(), tratta = Number(f.km.value || 0), tot = f.ar.checked ? tratta * 2 : tratta;
+        const tar = v ? Number(v.tariffa_effettiva ?? v.tariffa) : null;
+        if (v && f.km.value && tar) risultato.textContent = (f.ar.checked ? `${num(tratta)} ${v.unita} × 2 · ` : '')
+          + T.km_per_tariffa(num(tot), v.unita, num4(tar), soldi(Math.round(tot * tar * 100) / 100, v.valuta));
       } else if (!cCambio.hidden && f.importo.value && f.cambio.value) {
         risultato.textContent = T.in_nota(soldi(Math.round(Number(f.importo.value) * Number(f.cambio.value) * 100) / 100, n.valuta))
           + (fonte ? ` (${T.cambio_di(fonte)})` : '');
@@ -5007,8 +5227,22 @@
       const a = [];
       const diversa = l && l.fonte === 'estratto' ? T.diversa_estratto_spiega : T.diversa_spiega;
       if (km && !veicoli.length) a.push(['neg', T.serve_veicolo]);
+      // migrazione 53: come hr._avvisi_spesa
+      if (km && veicolo() && veicolo().da_confermare) a.push(['info', T.tariffa_da_confermare_spiega]);
+      if (km && f.km.value && percorsoValido()) {
+        const molt = f.ar.checked ? 2 : 1, pk = inUnita(Number(percorso.km));
+        if (Number(f.km.value) * molt > pk * molt * 1.1 + 1) a.push(['', T.km_oltre_spiega(`${num(pk)} ${(veicolo() || {}).unita || 'km'}`)]);
+      }
+      if (!km && n.societa_paese === 'IT' && ['ristorante', 'hotel'].includes(cat) && !(cat === 'ristorante' && f.esterni.value.trim())
+          && (f.paese.value || 'IT').toUpperCase() === 'IT' && n.comune_sede && f.citta.value.trim()
+          && comuneNorm(f.citta.value) === comuneNorm(n.comune_sede)) a.push(['neg', T.comune_sede_spiega(n.comune_sede)]);
+      if (n.trasferta && f.data.value && (f.data.value < piuGiorni(n.trasferta.dal, -1) || f.data.value > piuGiorni(n.trasferta.al, 1))) {
+        a.push(['', T.fuori_trasferta_spiega(data(n.trasferta.dal), data(n.trasferta.al))]);
+      }
       if (!km && f.pagato.value === 'contanti' && paeseSocieta(n.societa_id) === 'IT'
-          && (f.paese.value || '').toUpperCase() === 'IT' && TRACCIABILI_IT.includes(cat)) a.push(['neg', T.contanti_italia_spiega]);
+          && (f.paese.value || '').toUpperCase() === 'IT' && TRACCIABILI_IT.includes(cat)) {
+        a.push(['neg', cat === 'ristorante' && f.esterni.value.trim() ? T.contanti_rappresentanza_spiega : T.contanti_italia_spiega]);
+      }
       if (f.pagato.value === 'carta_aziendale') a.push(['info', T.carta_aziendale_spiega]);
       if (!km && !fileSpesa.length) {
         if (s.estratto && s.soglia_ricevuta != null) {
@@ -5056,6 +5290,8 @@
     };
     Object.values(f).forEach(x => x.addEventListener('input', aggiorna));
     f.categoria.addEventListener('change', aggiorna);
+    f.ar.addEventListener('change', aggiorna);
+    f.veicolo.addEventListener('change', () => { disegnaPercorso(); aggiorna(); });
     f.valuta.addEventListener('change', chiediCambio);
     f.data.addEventListener('change', () => { if (!cCambio.hidden) chiediCambio(); });
     f.cambio.addEventListener('input', () => { fonte = null; });
@@ -5104,7 +5340,7 @@
         if (l.leggibile) {
           const metti = (campo_, v) => { if (v != null && v !== '') campo_.value = v; };
           metti(f.data, l.data); metti(f.categoria, l.categoria); metti(f.descrizione, descrizioneLetta(l));
-          metti(f.esercente, l.esercente); metti(f.paese, l.paese); metti(f.importo, l.totale); metti(f.valuta, l.valuta);
+          metti(f.esercente, l.esercente); metti(f.citta, l.citta); metti(f.paese, l.paese); metti(f.importo, l.totale); metti(f.valuta, l.valuta);
           if (l.pagamento === 'contanti') f.pagato.value = 'contanti';
           else if (l.pagamento === 'carta' && f.pagato.value !== 'carta_aziendale') f.pagato.value = 'carta_personale';
           righe = (l.righe_iva || []).map(x => Object.assign({}, x));
@@ -5200,8 +5436,11 @@
       const dati = { id: s.id || null, nota_id: n.id, confermata: true, data: f.data.value, categoria: f.categoria.value,
         descrizione: f.descrizione.value, cliente: f.cliente.value,
         commessa_id: f.commessa.value || null, rifatturabile: f.rifatt.checked };
-      if (km) Object.assign(dati, { veicolo_id: f.veicolo.value, km: f.km.value, partenza: f.partenza.value, arrivo: f.arrivo.value });
-      else Object.assign(dati, { esercente: f.esercente.value, paese: f.paese.value, importo: f.importo.value, valuta: val,
+      // migrazione 53: km di sola andata, andata e ritorno e il percorso calcolato (se vale ancora per questi indirizzi)
+      if (km) Object.assign(dati, { veicolo_id: f.veicolo.value, km_tratta: f.km.value, andata_ritorno: f.ar.checked,
+        km: f.km.value === '' ? '' : String(Number(f.km.value) * (f.ar.checked ? 2 : 1)),
+        percorso_id: percorsoValido() ? percorso.id : null, partenza: f.partenza.value, arrivo: f.arrivo.value });
+      else Object.assign(dati, { esercente: f.esercente.value, citta: f.citta.value, paese: f.paese.value, importo: f.importo.value, valuta: val,
         cambio: val !== n.valuta ? f.cambio.value : null, cambio_fonte: fonte, iva: f.iva.value, pagato_con: f.pagato.value,
         ospiti_interni: f.categoria.value === 'ristorante' ? f.interni.value : null,
         ospiti_esterni: f.categoria.value === 'ristorante' ? f.esterni.value : null,
@@ -5209,8 +5448,11 @@
       if (lettaNuova) dati.letta = lettaNuova;
       // i campi che mancano, per nome e in rosso (prima diceva solo «completa…»)
       const obbligatori = [[f.data, T.data_spesa], [f.categoria, T.categoria], [f.descrizione, T.motivo]].concat(km
-        ? [[f.veicolo, T.veicolo], [f.km, T.km], [f.partenza, T.partenza], [f.arrivo, T.arrivo]]
+        ? [[f.veicolo, T.veicolo], [f.partenza, T.partenza], [f.arrivo, T.arrivo], [f.km, T.km_tratta]]
         : [[f.importo, T.importo], [f.valuta, T.valuta], [f.pagato, T.pagato_con]]);
+      // note della SRL, spese di trasferta in Italia: la città (nel comune della sede sono imponibili)
+      if (!km && n.societa_paese === 'IT' && TRASFERTA_IT.includes(f.categoria.value)
+          && (f.paese.value || 'IT').toUpperCase() === 'IT') obbligatori.push([f.citta, T.citta]);
       if (!km && val && val !== n.valuta) obbligatori.push([f.cambio, T.cambio_etichetta(val, n.valuta)]);
       form.querySelectorAll('.campo.manca').forEach(x => x.classList.remove('manca'));
       const vuoti = obbligatori.filter(([c]) => !String(c.value || '').trim());
@@ -5238,7 +5480,7 @@
           risultato, avvisi),
         anteprima),
       el('datalist', { id: 'lista-paesi' }, PAESI.map(p => el('option', { value: p }))),
-      el('datalist', { id: 'lista-valute' }, VALUTE.map(v => el('option', { value: v }))),
+      el('datalist', { id: 'lista-valute' }, VALUTE.map(v => el('option', { value: v }))), listaDa, listaA,
       el('div', { class: 'azioni-modulo' }, invia, rileggi,
         el('button', { class: 'btn', type: 'button', onclick: () => (fileCambiati ? apriNota(n.id) : chiudi()) }, T.annulla), msg));
     disegnaIva();
@@ -5248,6 +5490,9 @@
     form.addEventListener('input', e => { const c = e.target.closest('.campo'); if (c) c.classList.remove('manca'); });
     form.addEventListener('change', e => { const c = e.target.closest('.campo'); if (c) c.classList.remove('manca'); });
     aggiorna();
+    disegnaPercorso();
+    if (f.categoria.value === 'chilometri' || !s.id) percorsoAttivo().then(x => { conPercorso = x; disegnaPercorso(); });
+    f.categoria.addEventListener('change', () => { if (f.categoria.value === 'chilometri') percorsoAttivo().then(x => { conPercorso = x; disegnaPercorso(); }); });
     if (!cCambio.hidden && !f.cambio.value) chiediCambio();
     return form;
   }
@@ -5256,27 +5501,31 @@
   function righeCsvSpese(spese, conPersona) {
     const n2 = v => (v == null || v === '' ? '' : (L === 'it' ? String(Number(v)).replace('.', ',') : String(Number(v))));
     const intest = [...(conPersona ? [T.cognome, T.nome, T.identificativo, T.nota_col, T.approvata_il, T.rimborso] : []),
-      T.data_spesa, T.categoria, T.motivo, T.esercente, T.paese, T.importo, T.valuta, T.iva_col, T.iva_per_aliquota, T.importo_esente,
+      T.data_spesa, T.categoria, T.motivo, T.esercente, T.citta, T.paese, T.importo, T.valuta, T.iva_col, T.iva_per_aliquota, T.importo_esente,
       T.cambio_col, T.importo_nota, T.valuta_nota,
-      T.rimborsabile, T.pagato_con, T.km, T.tariffa, T.partenza, T.arrivo, T.ospiti_interni, T.ospiti_esterni, T.cliente, T.commessa,
-      T.rifatturabile_lbl, T.avvisi];
+      T.rimborsabile, T.pagato_con, T.km, T.andata_ritorno, T.tariffa, T.partenza, T.arrivo, T.ospiti_interni, T.ospiti_esterni, T.cliente, T.commessa,
+      T.rifatturabile_lbl, T.trasferta_nota, T.fisco_col, T.imponibile_col, T.fisco_motivo, T.avvisi];
     const righe = [intest];
     for (const s of spese) {
       righe.push([...(conPersona ? [s.cognome, s.nome, s.codice_fiscale || s.numero_avs || s.numero_ni || s.numero_ssn || '',
         `${s.numero} ${s.titolo}`,
         s.approvata_il ? data(s.approvata_il) : '', T['modo_' + s.rimborso_modo] || ''] : []),
-        data(s.data), L === 'it' ? (s.categoria_it || s.categoria) : (s.categoria_en || s.categoria), s.descrizione, s.esercente, s.paese,
+        data(s.data), L === 'it' ? (s.categoria_it || s.categoria) : (s.categoria_en || s.categoria), s.descrizione, s.esercente, s.citta || '', s.paese,
         n2(s.importo), s.valuta, n2(s.iva),
         (s.iva_righe || []).map(r => `${n2(r.aliquota)}%: ${n2(r.imponibile)} + ${n2(r.imposta)}`).join('; '), n2(s.importo_esente),
         n2(s.cambio), n2(s.importo_nota), s.valuta_nota, s.rimborsabile ? T.si : T.no,
-        s.pagato_con && s.km == null ? T['pag_' + s.pagato_con] : '', n2(s.km), n2(s.tariffa), s.partenza, s.arrivo, s.ospiti_interni,
+        s.pagato_con && s.km == null ? T['pag_' + s.pagato_con] : '', n2(s.km), s.km != null ? (s.andata_ritorno ? T.si : T.no) : '',
+        n2(s.tariffa), s.partenza, s.arrivo, s.ospiti_interni,
         s.ospiti_esterni, s.cliente, s.commessa || '', s.commessa ? (s.rifatturabile === false ? T.no : T.si) : '',
-        (s.avvisi || []).map(a => T['avv_' + a] || a).join(', ')]);
+        s.trasferta || '', s.fisco ? T['fisco_' + s.fisco.esito] || s.fisco.esito : '', s.fisco ? n2(s.fisco.imponibile) : '',
+        s.fisco ? motiviFisco(s.fisco) : '',
+        (s.avvisi || []).map(a => testoAvviso(a, s)).join(', ')]);
     }
     return righe;
   }
   function csvNota(n) {
-    const spese = n.spese.map(s => Object.assign({}, s, { valuta_nota: n.valuta }));
+    const trasf = n.trasferta ? `${n.trasferta.luogo} ${data(n.trasferta.dal)}–${data(n.trasferta.al)}` : '';
+    const spese = n.spese.map(s => Object.assign({}, s, { valuta_nota: n.valuta, trasferta: trasf }));
     scaricaCsv(`nota-spese-${n.numero}.csv`, righeCsvSpese(spese, false));
   }
   // ------------------------------------------------- stampe
@@ -5404,8 +5653,9 @@ tfoot td{border-top:1.5px solid #1f2328;border-bottom:0;font-weight:700}
     const righe = spese.map((s, i) => {
       const km = s.categoria === 'chilometri', u = s.unita || 'km';
       const sotto = [
-        km ? `${num(s.km)} ${u} × ${num4(s.tariffa)} ${s.valuta}/${u} · ${s.partenza || ''} → ${s.arrivo || ''}`
-          : [s.esercente, s.paese].filter(Boolean).join(', '),
+        km ? `${num(s.km)} ${u}${s.andata_ritorno ? ' (' + T.andata_ritorno.toLowerCase() + ')' : ''} × ${num4(s.tariffa)} ${s.valuta}/${u}`
+          + ` · ${s.partenza || ''} → ${s.arrivo || ''}` : [s.esercente, s.citta, s.paese].filter(Boolean).join(', '),
+        s.fisco ? `${T.fisco_col}: ${fiscoTesto(s.fisco)}` : null,
         s.iva_righe || s.importo_esente ? `${T.iva_col} ${ivaTesto(s.iva_righe, s.valuta, s.importo_esente)}` : null,
         s.ospiti_interni ? `${T.st_colleghi}: ${s.ospiti_interni}` : null,
         s.ospiti_esterni ? `${T.st_ospiti}: ${s.ospiti_esterni}` : null,
@@ -5436,12 +5686,16 @@ tfoot td{border-top:1.5px solid #1f2328;border-bottom:0;font-weight:700}
       n.rimborsata_il ? data(n.rimborsata_il) : null].filter(Boolean).join(' · ') : '';
     const approvata = ['approvata', 'rimborsata'].includes(n.stato);
     const titolo = T.nota_n(n.numero);
+    const conFisco = n.societa_paese === 'IT' && spese.some(s => s.fisco);
+    const imponibile = spese.reduce((a, s) => a + Number((s.fisco && s.fisco.imponibile) || 0), 0);
     scriviFoglio(w, `${titolo} · ${n.titolo}`, `${T.st_generato(data(oggi()))} · ${titolo} · ${n.persona}`, `
       ${testaFoglio({ tipo: T.st_nota_spese, titolo, sotto: n.titolo, soc: n.societa_id, stato: n.stato })}
       ${infoFoglio([[T.st_richiedente, n.persona], [T.societa, nomeSocieta(n.societa_id)], [T.st_periodo, periodoDi(spese)],
         [T.st_valuta, n.valuta], [T.st_inviata, n.inviata_il ? data(n.inviata_il) : ''], [T.st_decisione, decisione],
-        [T.st_rimborso, rimborso], [T.st_spese, String(spese.length)]])}
+        [T.st_rimborso, rimborso], [T.st_spese, String(spese.length)],
+        [T.trasferta_nota, n.trasferta ? `${n.trasferta.luogo} · ${T.dal_al(data(n.trasferta.dal), data(n.trasferta.al))}` : '']])}
       ${cifreFoglio([[T.st_totale, soldi(tot, n.valuta)], [T.st_azienda, soldi(tot - rimb, n.valuta)],
+        ...(conFisco ? [[T.imponibile_busta, soldi(imponibile, n.valuta)]] : []),
         [T.st_da_rimborsare, soldi(rimb, n.valuta), true]])}
       ${n.nota_decisione ? `<p class="nota-decisione">${escH(n.nota_decisione)}</p>` : ''}
       <h2>${escH(T.st_dettaglio)}</h2>
@@ -5932,6 +6186,10 @@ tfoot td{border-top:1.5px solid #1f2328;border-bottom:0;font-weight:700}
   let filtroNote = 'da_approvare', socNote = '', meseNote = null, socExport = null;
   async function vistaNoteUfficio(main) {
     const soloConsulente = !gestore();
+    // migrazione 53: tariffe da confermare, note non ancora consegnate, giorno di consegna per società
+    const [tariffe, daConsegnare] = soloConsulente ? [[], []]
+      : await Promise.all([rpc('veicoli_da_confermare').catch(() => []), rpc('note_da_consegnare', { tutti: true }).catch(() => [])]);
+    const socUfficio = societaPer('ufficio_personale');
     let note = await rpc('note_elenco', { solo: soloConsulente ? 'busta_paga' : filtroNote === 'da_approvare' ? 'da_approvare' : null });
     // le bozze degli altri non si guardano: sono ancora in lavorazione
     note = note.filter(n => n.stato !== 'bozza' || n.mia);
@@ -5958,14 +6216,39 @@ tfoot td{border-top:1.5px solid #1f2328;border-bottom:0;font-weight:700}
             ['da_approvare', 'da_rimborsare', 'tutte'].map(v => el('option', { value: v, selected: v === filtroNote }, T['note_' + v]))),
           selectFiltro(T.societa, T.tutte_aziende, socNote, societa.filter(s => s.attiva).map(s => [s.id, s.nome]),
             v => { socNote = v; mostraSezione(); }))),
+      tariffe.length ? el('div', { class: 'card evidenza' }, el('h3', { style: 'margin-top:0' }, T.tariffe_da_confermare),
+        el('p', { class: 'spiega', style: 'margin:2px 0 8px' }, T.tariffe_spiega),
+        tariffe.map(v => confermaTariffa(v, () => mostraSezione()))) : null,
       el('div', { class: 'card' }, tabellaNote(note, true)),
+      daConsegnare.length ? el('div', { class: 'card' }, el('h3', {}, `${T.da_consegnare_titolo} (${daConsegnare.length})`),
+        el('p', { class: 'spiega', style: 'margin:2px 0 10px' }, T.da_consegnare_spiega),
+        tabella([T.persona, T.nota_col, T.mese_col, T.scadenza_col], daConsegnare.map(x => el('tr', {},
+          el('td', {}, el('strong', {}, x.persona), el('span', { class: 'sotto' }, nomeSocieta(x.societa))),
+          el('td', {}, x.titolo || '', el('span', { class: 'sotto' }, `${T.nota_n(x.numero)} · ${T['nota_' + x.stato] || x.stato}`)),
+          el('td', {}, meseAnno(x.mese), el('span', { class: 'sotto' }, T.n_spese(Number(x.spese)))),
+          el('td', {}, x.scadenza ? data(x.scadenza) : '–',
+            x.in_ritardo ? el('span', { class: 'sotto attenzione' }, T.in_ritardo) : null))), T.nessuna_da_consegnare)) : null,
       ammesse.length ? el('div', { class: 'card' }, el('h3', {}, T.esporta_spese),
         el('p', { class: 'spiega', style: 'margin:2px 0 10px' }, T.esporta_spiega),
         el('div', { class: 'filtri' },
           ammesse.length > 1 ? el('select', { class: 'filtro', 'aria-label': T.societa, onchange: e => { socExport = e.target.value; } },
             ammesse.map(s => el('option', { value: s.id, selected: s.id === socExport }, s.nome))) : null,
           selectMese(meseNote, e => { meseNote = e.target.value; }),
-          el('button', { class: 'btn', type: 'button', onclick: esporta }, T.esporta))) : null);
+          el('button', { class: 'btn', type: 'button', onclick: esporta }, T.esporta))) : null,
+      socUfficio.length ? el('div', { class: 'card' }, el('h3', {}, T.consegna_giorno),
+        el('p', { class: 'spiega', style: 'margin:2px 0 10px' }, T.consegna_spiega),
+        socUfficio.map(x => el('div', { class: 'filtri', style: 'margin:4px 0' },
+          el('span', { style: 'min-width:220px' }, x.nome),
+          el('select', { class: 'filtro', 'aria-label': `${T.consegna_giorno} · ${x.nome}`, onchange: async e => {
+            try {
+              await rpc('note_consegna_imposta', { soc: x.id, giorno: e.target.value ? Number(e.target.value) : null });
+              societa = await rpc('societa_elenco');
+              avviso(T.consegna_salvato);
+              await contaDaDecidere();
+              mostraSezione();
+            } catch (y) { errore(y); }
+          } }, el('option', { value: '' }, T.consegna_nessuno),
+            Array.from({ length: 28 }, (_, i) => el('option', { value: String(i + 1), selected: x.note_consegna_giorno === i + 1 }, T.giorno_n(i + 1))))))) : null);
   }
 
   // ============================================================ avvio

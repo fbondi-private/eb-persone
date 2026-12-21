@@ -242,6 +242,18 @@ select.filtro{width:auto; max-width:100%; min-width:0; text-overflow:ellipsis}
 .chip{display:inline-block; padding:1px 8px; border-radius:9px; font-size:11.5px; font-weight:600; margin:5px 4px 0 0;
   background:var(--warn-soft); color:var(--warn)}
 .chip.info{background:var(--line-soft); color:var(--muted)} .chip.neg{background:var(--neg-soft); color:var(--neg)}
+/* trattamento fiscale delle spese nelle note della SRL (migrazione 53) */
+.chip.fisco-esente{background:var(--pos-soft); color:var(--pos)} .chip.fisco-imponibile{background:var(--warn-soft); color:var(--warn)}
+.chip.fisco-da_verificare{background:var(--accent-soft); color:var(--accent-ink)} .chip.fisco-non_rimborsata{background:var(--line-soft); color:var(--muted)}
+/* percorso del rimborso chilometrico: tessere OpenStreetMap e linea in un SVG */
+.campo.percorso{gap:8px}
+.mappa-box{margin:0; border:1px solid var(--line); border-radius:8px; overflow:hidden; background:var(--surface-2)}
+.mappa{display:block; width:100%; height:auto; aspect-ratio:640 / 300}
+.mappa-alone{fill:none; stroke:#fff; stroke-width:7; stroke-linejoin:round; stroke-linecap:round; opacity:.85}
+.mappa-linea{fill:none; stroke:#2453c7; stroke-width:4; stroke-linejoin:round; stroke-linecap:round}
+.mappa-da{fill:#1a7a48; stroke:#fff; stroke-width:2.5} .mappa-a{fill:#b8322a; stroke:#fff; stroke-width:2.5}
+.mappa-box figcaption{font-size:11px; color:var(--faint); padding:3px 8px; text-align:right}
+.mappa-box figcaption a{color:inherit}
 .commento{margin:6px 0 0; font-size:13px; color:var(--neg)}
 .card.evidenza{border-color:var(--accent)}
 .modulo-spesa{display:grid; grid-template-columns:minmax(0,1fr) 240px; gap:16px; align-items:start}
