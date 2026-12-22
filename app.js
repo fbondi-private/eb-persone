@@ -4386,11 +4386,13 @@
     // giorno di consegna
     if (daConsegnare.length) {
       main.querySelector('.sezione-testa').after(el('div', { class: 'card evidenza' }, el('h3', { style: 'margin-top:0' }, T.da_consegnare_titolo),
-        daConsegnare.map(x => el('div', { class: 'azioni-modulo', style: 'margin:6px 0' },
+        // le prime tre (prima quelle con la scadenza più vicina); le altre sono comunque nell'elenco delle note
+        daConsegnare.slice(0, 3).map(x => el('div', { class: 'azioni-modulo', style: 'margin:6px 0' },
           el('span', { style: 'flex:1' }, T.da_consegnare_mie(x.titolo || T.nota_n(x.numero), meseAnno(x.mese)),
             x.scadenza ? el('span', { class: 'sotto' + (x.in_ritardo ? ' attenzione' : '') },
               x.in_ritardo ? T.scaduta_il(data(x.scadenza)) : T.entro_il(data(x.scadenza))) : null),
-          el('button', { class: 'btn piccolo primary', type: 'button', onclick: () => apriNota(x.id) }, T.apri)))));
+          el('button', { class: 'btn piccolo primary', type: 'button', onclick: () => apriNota(x.id) }, T.apri))),
+        daConsegnare.length > 3 ? el('p', { class: 'spiega', style: 'margin:4px 0 0' }, T.altre_da_consegnare(daConsegnare.length - 3)) : null));
     }
     if (notaDaAprire) { const x = notaDaAprire; notaDaAprire = null; apriNota(x); }
   }
