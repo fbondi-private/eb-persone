@@ -3878,11 +3878,11 @@
   async function funzione(nome, corpo) {
     const { data: d, error } = await sb.functions.invoke(nome, { body: corpo });
     if (error) {
-      let m = error.message || 'errore';
-      try { const j = await error.context.json(); if (j && j.errore) m = j.errore; } catch (e) { /* resta il messaggio */ }
+      let m = error.message || 'errore', dettagli = null;
+      try { const j = await error.context.json(); if (j && j.errore) { m = j.errore; dettagli = j; } } catch (e) { /* resta il messaggio */ }
       // la sessione è stata chiusa altrove (il database la accetta ancora per poco, le funzioni no)
       if (m === 'non_autenticato') A.sessioneChiusa();
-      throw new Error(m);
+      throw Object.assign(new Error(m), { dettagli });
     }
     return d;
   }
@@ -4736,6 +4736,8 @@
   const percorsoAttivo = () => (statoPercorso = statoPercorso || funzione('percorso', { azione: 'stato' })
     .then(r => !!(r && r.attivo)).catch(() => { statoPercorso = null; return false; }));
   const KM_MI = 1.609344;
+  // il viaggio di una spesa chilometrica: partenza, tappe (migrazione 54) e arrivo, in ordine
+  const itinerario = x => [x.partenza, ...(x.tappe || []).map(t => (typeof t === 'string' ? t : t.nome)), x.arrivo].map(y => y || '').join(' → ');
   // la piantina: tessere di OpenStreetMap e la linea del percorso in un SVG che si adatta alla larghezza
   // (nessuna libreria). Le tessere arrivano da tile.openstreetmap.org, con l'attribuzione richiesta.
   function mappaPercorso(p) {
@@ -4751,7 +4753,7 @@
     let z = 16, b = ambito(z);
     while (z > 2 && (b.x2 - b.x1 > W - 2 * MARGINE || b.y2 - b.y1 > H - 2 * MARGINE)) b = ambito(--z);
     const x0 = (b.x1 + b.x2) / 2 - W / 2, y0 = (b.y1 + b.y2) / 2 - H / 2, giro = 2 ** z;
-    const svg = sv('svg', { viewBox: `0 0 ${W} ${H}`, class: 'mappa', role: 'img', 'aria-label': T.mappa_titolo(p.partenza || '', p.arrivo || '') });
+    const svg = sv('svg', { viewBox: `0 0 ${W} ${H}`, class: 'mappa', role: 'img', 'aria-label': T.mappa_titolo(itinerario(p)) });
     for (let tx = Math.floor(x0 / TS); tx <= Math.floor((x0 + W) / TS); tx++) {
       for (let ty = Math.max(0, Math.floor(y0 / TS)); ty <= Math.min(giro - 1, Math.floor((y0 + H) / TS)); ty++) {
         svg.append(sv('image', { href: `https://tile.openstreetmap.org/${z}/${((tx % giro) + giro) % giro}/${ty}.png`,
@@ -4761,7 +4763,17 @@
     const linea = b.xy.map(q => `${(q[0] - x0).toFixed(1)},${(q[1] - y0).toFixed(1)}`).join(' ');
     svg.append(sv('polyline', { points: linea, class: 'mappa-alone' }), sv('polyline', { points: linea, class: 'mappa-linea' }));
     const segno = (q, c) => sv('circle', { cx: (q[0] - x0).toFixed(1), cy: (q[1] - y0).toFixed(1), r: 7, class: c });
-    svg.append(segno(b.xy[0], 'mappa-da'), segno(b.xy[b.xy.length - 1], 'mappa-a'));
+    // le tappe con il loro numero; se il giro si chiude dove è partito, la partenza si vede dentro l'arrivo
+    (p.tappe || []).forEach((x, i) => {
+      const q = px(Number(x.lat), Number(x.lon), z), num_ = sv('text', { x: (q[0] - x0).toFixed(1), y: (q[1] - y0 + 3.7).toFixed(1), class: 'mappa-num' });
+      num_.textContent = String(i + 1);
+      const c = segno(q, 'mappa-tappa');
+      c.setAttribute('r', 8.5);
+      svg.append(c, num_);
+    });
+    const qa = b.xy[0], qb = b.xy[b.xy.length - 1], da = segno(qa, 'mappa-da'), a = segno(qb, 'mappa-a');
+    if (Math.hypot(qa[0] - qb[0], qa[1] - qb[1]) < 8) { a.setAttribute('r', 10); da.setAttribute('r', 4.5); }
+    svg.append(a, da);
     return el('figure', { class: 'mappa-box' }, svg,
       el('figcaption', {}, '© ', el('a', { href: 'https://www.openstreetmap.org/copyright', target: '_blank', rel: 'noopener' }, 'OpenStreetMap'),
         ' · OpenRouteService'));
@@ -4970,7 +4982,7 @@
             el('strong', {}, s.descrizione || s.esercente || T.da_completare),
             el('span', { class: 'sotto' }, [data(s.data), nomeCategoria(s.categoria),
               s.categoria === 'chilometri' ? `${num(s.km)} ${s.unita || 'km'}${s.andata_ritorno ? ' (' + T.andata_ritorno.toLowerCase() + ')' : ''}`
-                + ` · ${s.partenza || ''} → ${s.arrivo || ''}` : [s.esercente, s.citta].filter(Boolean).join(', '),
+                + ` · ${itinerario(s)}` : [s.esercente, s.citta].filter(Boolean).join(', '),
               s.paese, s.pagato_con && s.categoria !== 'chilometri' ? T['pag_' + s.pagato_con] : null].filter(Boolean).join(' · ')),
             s.estratto ? el('span', { class: 'sotto' }, T.da_estratto(s.estratto.emittente, s.estratto.riga)) : null,
             (s.ospiti_interni || s.ospiti_esterni || s.cliente) ? el('span', { class: 'sotto' },
@@ -5090,11 +5102,16 @@
     return el('div', { class: 'campo' }, el('span', {}, T.ospiti_interni), box, msg, nascosto);
   }
 
+  // le tappe tra partenza e arrivo di un rimborso chilometrico (come hr._tappe e la funzione «percorso»)
+  const MAX_TAPPE = 8;
+  let nLuogo = 0;
   function moduloSpesa(n, s, veicoli, dopo, chiudi) {
     let l = s.letta || null, lettaNuova = null;
     let fileSpesa = fileDi(s), fileCambiati = false;
     // IVA per aliquota: una riga per aliquota (imponibile e imposta); l'IVA totale ne è la somma
     let righe = (s.iva_righe || []).map(r => Object.assign({}, r));
+    const campoIndirizzo = v => el('input', { type: 'text', id: 'luogo-' + (++nLuogo), value: v || '', maxlength: '200',
+      placeholder: T.indirizzo_ph, list: `luogo-${nLuogo}-lista`, autocomplete: 'off' });
     const boxIva = el('div', { class: 'iva-righe largo' });
     const f = {
       data: el('input', { type: 'date', value: s.data || '', required: true, max: oggi() }),
@@ -5122,9 +5139,10 @@
       rifatt: el('input', { type: 'checkbox', checked: s.rifatturabile !== false }),
       veicolo: el('select', {}, veicoli.filter(v => v.attivo || v.id === s.veicolo_id).map(v =>
         el('option', { value: v.id, selected: v.id === s.veicolo_id }, `${v.descrizione}${v.targa ? ' · ' + v.targa : ''}`))),
-      partenza: el('input', { type: 'text', value: s.partenza || '', maxlength: '200', placeholder: T.indirizzo_ph, list: 'lista-partenza', autocomplete: 'off' }),
-      arrivo: el('input', { type: 'text', value: s.arrivo || '', maxlength: '200', placeholder: T.indirizzo_ph, list: 'lista-arrivo', autocomplete: 'off' }),
-      // la distanza di sola andata; con «Andata e ritorno» la spesa vale il doppio (migrazione 53)
+      partenza: campoIndirizzo(s.partenza),
+      arrivo: campoIndirizzo(s.arrivo),
+      // la distanza di sola andata; con «Andata e ritorno» la spesa vale il doppio (migrazione 53). Con le tappe
+      // è quella di tutto il viaggio e «Andata e ritorno» non c'è (migrazione 54)
       km: el('input', { type: 'number', step: '0.1', min: '0.1',
         value: s.km != null ? (s.andata_ritorno ? Math.round(Number(s.km) / 2 * 100) / 100 : s.km) : '' }),
       ar: el('input', { type: 'checkbox', checked: !!s.andata_ritorno }),
@@ -5135,63 +5153,152 @@
     const normali = [campo(T.esercente, f.esercente), campo(T.citta, f.citta), campo(T.paese, f.paese), campo(T.importo, f.importo),
       campo(T.valuta, f.valuta), cCambio, campo(T.iva, f.iva), campo(T.pagato_con, f.pagato)];
     // percorso in auto (funzione «percorso», migrazione 53): indirizzi con i suggerimenti, «Calcola il percorso»
-    // riempie i km e mostra la piantina; senza il servizio i km si scrivono a mano
+    // riempie i km e mostra la piantina; senza il servizio i km si scrivono a mano.
+    // Migrazione 54: più destinazioni nello stesso viaggio. I luoghi sono in ordine: partenza, tappe, arrivo.
+    const veicolo = () => veicoli.find(v => v.id === f.veicolo.value);
+    let tappe = (s.tappe || []).map(campoIndirizzo);
+    const luoghi = () => [f.partenza, ...tappe, f.arrivo];
+    const nomi = () => luoghi().map(i => i.value.trim());
     let percorso = s.percorso || null;
-    let percorsoDi = percorso ? [(s.partenza || '').trim(), (s.arrivo || '').trim()] : null;
+    let percorsoDi = percorso ? JSON.stringify([s.partenza, ...(s.tappe || []), s.arrivo].map(x => (x || '').trim())) : null;
     let conPercorso = false;
-    const coord = { partenza: null, arrivo: null }, suggeriti = {};
-    const listaDa = el('datalist', { id: 'lista-partenza' }), listaA = el('datalist', { id: 'lista-arrivo' });
-    const percorsoValido = () => !!percorso && !!percorsoDi && percorsoDi[0] === f.partenza.value.trim() && percorsoDi[1] === f.arrivo.value.trim();
+    // le coordinate degli indirizzi già trovati (un suggerimento scelto, un percorso calcolato): non si ricercano
+    const trovati = new Map();
+    const ricorda = p => [{ nome: p.partenza, punto: p.da }, ...(p.tappe || []).map(x => ({ nome: x.nome, punto: [Number(x.lat), Number(x.lon)] })),
+      { nome: p.arrivo, punto: p.a }].forEach(x => trovati.set((x.nome || '').trim(), x.punto));
+    if (percorso) ricorda(percorso);
+    const punto = i => trovati.get(i.value.trim()) || null;
+    const percorsoValido = () => !!percorso && percorsoDi === JSON.stringify(nomi());
     const inUnita = km => { const v = veicolo(); return v && v.unita === 'mi' ? km / KM_MI : km; };
+    const kmPercorso = () => Math.round(inUnita(Number(percorso.km)) * 10) / 10;
+    const unitaV = () => (veicolo() || {}).unita || 'km';
     const statoP = el('span', { class: 'aiuto', role: 'status' });
+    const boxTratte = el('ol', { class: 'tratte', hidden: true });
     const boxMappa = el('div', {});
+    const boxLuoghi = el('div', { class: 'itinerario largo' });
     const bCalcola = el('button', { class: 'btn', type: 'button', hidden: true }, T.calcola_percorso);
+    const cKm = campo(T.km_tratta, f.km);
+    const cAr = el('label', { class: 'campo spunta' }, f.ar, T.andata_ritorno);
     const disegnaPercorso = () => {
       bCalcola.hidden = !conPercorso;
-      const ok = percorsoValido();
-      if (ok) { statoP.textContent = T.percorso_calcolato(num(inUnita(Number(percorso.km))), (veicolo() || {}).unita || 'km'); statoP.className = 'aiuto'; }
+      const ok = percorsoValido(), tratte = (ok && tappe.length && percorso.tratte) || [];
+      if (ok) { statoP.textContent = (tappe.length ? T.percorso_giro : T.percorso_calcolato)(num(inUnita(Number(percorso.km))), unitaV()); statoP.className = 'aiuto'; }
       else if (percorso) { statoP.textContent = T.percorso_cambiato; statoP.className = 'aiuto attenzione'; }
       else { statoP.textContent = conPercorso ? '' : T.percorso_manuale; statoP.className = 'aiuto'; }
+      // i km di ogni tratto: da un luogo al successivo
+      const v = nomi();
+      boxTratte.hidden = !tratte.length;
+      metti(boxTratte, ...tratte.map((k, i) => el('li', {}, el('span', {}, `${v[i]} → ${v[i + 1]}`), el('strong', {}, `${num(inUnita(Number(k)))} ${unitaV()}`))));
       if (!ok) { metti(boxMappa, ); delete boxMappa.dataset.id; }
       else if (boxMappa.dataset.id !== percorso.id) { metti(boxMappa, mappaPercorso(percorso)); boxMappa.dataset.id = percorso.id; }
     };
-    const suggerisci = (input, lista, chiave) => {
+    // cambiati i luoghi, i km calcolati prima non valgono più: si svuotano (quelli scritti a mano restano) e
+    // tornano se tornano gli stessi luoghi
+    let kmCalcolati = percorso ? kmPercorso() : null;
+    const luoghiCambiati = () => {
+      const ok = percorsoValido();
+      if (!ok && kmCalcolati != null && f.km.value !== '' && Number(f.km.value) === kmCalcolati) f.km.value = '';
+      else if (ok && f.km.value === '' && kmCalcolati != null) f.km.value = kmCalcolati;
+      disegnaPercorso();
+    };
+    const suggerisci = (input, lista) => {
       let attesa = null;
       input.addEventListener('input', () => {
-        coord[chiave] = suggeriti[input.value] || null;
-        disegnaPercorso();
+        luoghiCambiati();
         clearTimeout(attesa);
-        if (!conPercorso || coord[chiave] || input.value.trim().length < 4) return;
+        if (!conPercorso || punto(input) || input.value.trim().length < 4) return;
         attesa = setTimeout(async () => {
           try {
             const r = await funzione('percorso', { azione: 'cerca', testo: input.value.trim() });
             const ris = (r && r.risultati) || [];
-            ris.forEach(x => { suggeriti[x.etichetta] = [x.lat, x.lon]; });
-            metti(lista, ris.map(x => el('option', { value: x.etichetta })));
+            ris.forEach(x => { trovati.set(x.etichetta, [x.lat, x.lon]); });
+            metti(lista, ...ris.map(x => el('option', { value: x.etichetta })));
           } catch (e) { /* senza suggerimenti si scrive l'indirizzo intero */ }
         }, 450);
       });
     };
-    suggerisci(f.partenza, listaDa, 'partenza');
-    suggerisci(f.arrivo, listaA, 'arrivo');
+    // ogni indirizzo ha il suo elenco di suggerimenti; si prepara una volta sola
+    const liste = new Map();
+    const lista = input => {
+      if (!liste.has(input)) {
+        const l_ = el('datalist', { id: input.id + '-lista' });
+        liste.set(input, l_);
+        suggerisci(input, l_);
+        // partenza e arrivo stanno in «f», che ha già «aggiorna» su ogni campo
+        if (input !== f.partenza && input !== f.arrivo) input.addEventListener('input', () => aggiorna());
+      }
+      return liste.get(input);
+    };
+    const disegnaLuoghi = () => {
+      const tutti = luoghi(), ultimo = tutti.length - 1;
+      // togliere un luogo o scambiarlo con quello prima: si lavora sui valori, la partenza e l'arrivo restano i primi e gli ultimi
+      const cambia = (come, fuoco) => { const v = luoghi().map(i => i.value); come(v); imposta(v); const i = luoghi()[fuoco]; if (i) i.focus(); };
+      metti(boxLuoghi, ...tutti.map((input, i) => {
+        const nome = i === 0 ? T.partenza : i === ultimo ? T.arrivo : T.tappa_n(i);
+        return el('div', { class: 'campo luogo' },
+          el('label', { for: input.id }, el('span', { class: 'segno ' + (i === 0 ? 'da' : i === ultimo ? 'a' : 't'), 'aria-hidden': 'true' },
+            i > 0 && i < ultimo ? String(i) : ''), nome),
+          // con le tappe i pulsanti hanno un posto fisso, così i campi restano larghi uguali
+          el('div', { class: 'luogo-riga' }, input, tappe.length ? el('div', { class: 'luogo-pulsanti' },
+            i > 1 ? el('button', { class: 'btn piccolo', type: 'button', title: T.sposta_prima, 'aria-label': `${T.sposta_prima}: ${nome}`,
+              onclick: () => cambia(v => { [v[i - 1], v[i]] = [v[i], v[i - 1]]; }, i - 1) }, '↑') : null,
+            i > 0 ? el('button', { class: 'btn piccolo', type: 'button', title: T.togli, 'aria-label': `${T.togli}: ${nome}`,
+              onclick: () => cambia(v => { v.splice(i, 1); }, Math.min(i, ultimo - 1)) }, '×') : null) : null),
+          lista(input),
+          i === 0 ? el('span', { class: 'aiuto' }, T.casa_senza_civico) : null);
+      }), el('div', { class: 'azioni-modulo', style: 'margin:0' }, bAggiungi, bTorna));
+      bAggiungi.hidden = tappe.length >= MAX_TAPPE;
+      // con le tappe non c'è «Andata e ritorno»: si torna alla partenza scrivendola come arrivo
+      if (tappe.length) f.ar.checked = false;
+      cKm.firstChild.textContent = tappe.length ? T.km_giro : T.km_tratta;
+      mostraTorna();
+    };
+    const imposta = v => {
+      f.partenza.value = v[0]; f.arrivo.value = v[v.length - 1];
+      const mezzo = v.slice(1, -1);
+      tappe = mezzo.map((x, i) => { const c = tappe[i] || campoIndirizzo(''); c.value = x; return c; });
+      disegnaLuoghi(); luoghiCambiati(); aggiorna();
+    };
+    const chiuso = () => !!f.partenza.value.trim() && f.partenza.value.trim() === f.arrivo.value.trim();
+    // «Aggiungi destinazione»: l'arrivo diventa una tappa e si scrive il nuovo arrivo. Se il viaggio torna alla
+    // partenza (o è «andata e ritorno») la nuova destinazione va prima del ritorno
+    const bAggiungi = el('button', { class: 'btn piccolo', type: 'button', onclick: () => {
+      const v = luoghi().map(i => i.value), ar = f.ar.checked;
+      if (ar) { v.push(v[0]); f.km.value = ''; }
+      if (ar || chiuso()) v.splice(v.length - 1, 0, ''); else v.push('');
+      imposta(v);
+      const vuoto = luoghi().find(i => !i.value.trim());
+      if (vuoto) vuoto.focus();
+    } }, T.aggiungi_destinazione);
+    const bTorna = el('button', { class: 'btn piccolo', type: 'button', onclick: () => {
+      const v = luoghi().map(i => i.value);
+      if (v[v.length - 1].trim()) v.push(v[0]); else v[v.length - 1] = v[0];
+      imposta(v);
+    } }, T.torna_partenza);
+    const mostraTorna = () => {
+      bTorna.hidden = !tappe.length || !f.partenza.value.trim() || chiuso() || (!!f.arrivo.value.trim() && tappe.length >= MAX_TAPPE);
+    };
     bCalcola.addEventListener('click', async () => {
-      const da = f.partenza.value.trim(), a = f.arrivo.value.trim();
-      const vuoti = [[f.partenza, da], [f.arrivo, a]].filter(([, v]) => !v);
-      if (vuoti.length) { vuoti.forEach(([c]) => c.closest('.campo').classList.add('manca')); vuoti[0][0].focus(); return; }
+      const tutti = luoghi(), v = nomi(), vuoti = tutti.filter(i => !i.value.trim());
+      if (vuoti.length) { vuoti.forEach(c => c.closest('.campo').classList.add('manca')); vuoti[0].focus(); return; }
       bCalcola.disabled = true; statoP.textContent = T.calcolo_percorso; statoP.className = 'aiuto';
       try {
-        percorso = await funzione('percorso', { azione: 'percorso', partenza: da, arrivo: a, da: coord.partenza, a: coord.arrivo });
-        percorsoDi = [da, a];
-        f.km.value = Math.round(inUnita(Number(percorso.km)) * 10) / 10;
+        const p = await funzione('percorso', { azione: 'percorso', partenza: v[0], arrivo: v[v.length - 1], da: punto(f.partenza), a: punto(f.arrivo),
+          tappe: tappe.map(i => ({ nome: i.value.trim(), punto: punto(i) })) });
+        percorso = p; percorsoDi = JSON.stringify(v); kmCalcolati = kmPercorso();
+        ricorda(p);
+        if (percorsoValido()) f.km.value = kmCalcolati;
         disegnaPercorso(); aggiorna();
-      } catch (x) { statoP.textContent = messaggioErrore(x); statoP.className = 'aiuto errore'; }
-      finally { bCalcola.disabled = false; }
+      } catch (x) {
+        const quale = x.dettagli && x.dettagli.indirizzo;
+        statoP.textContent = quale ? T.indirizzo_non_trovato_quale(quale) : messaggioErrore(x);
+        statoP.className = 'aiuto errore';
+        if (quale) luoghi().filter(i => i.value.trim() === quale).forEach(i => i.closest('.campo').classList.add('manca'));
+      } finally { bCalcola.disabled = false; }
     });
-    const cKm = campo(T.km_tratta, f.km);
-    const chilometri = [campo(T.veicolo, f.veicolo, null, 'in-alto'), campo(T.partenza, f.partenza, T.casa_senza_civico, 'in-alto'),
-      campo(T.arrivo, f.arrivo, null, 'in-alto'),
-      el('div', { class: 'campo largo percorso' }, el('div', { class: 'azioni-modulo', style: 'margin:0' }, bCalcola, statoP), boxMappa),
-      cKm, el('label', { class: 'campo spunta' }, f.ar, T.andata_ritorno),
+    const chilometri = [campo(T.veicolo, f.veicolo, null, 'in-alto'), boxLuoghi,
+      el('div', { class: 'campo largo percorso' }, el('div', { class: 'azioni-modulo', style: 'margin:0' }, bCalcola, statoP), boxTratte, boxMappa),
+      cKm, cAr,
       el('p', { class: 'spiega largo', style: 'margin:0' }, T.casa_lavoro)];
     const risultato = el('p', { class: 'anteprima largo' });
     const cCommessa = campo(T.commessa, f.commessa);
@@ -5202,7 +5309,6 @@
     perCommessa();
     const avvisi = el('div', { class: 'largo' });
     const msg = el('p', { class: 'msg', role: 'status' });
-    const veicolo = () => veicoli.find(v => v.id === f.veicolo.value);
     const piene = () => righe.filter(r => r.aliquota != null || r.imponibile != null || r.imposta != null);
     const aggiorna = () => {
       const cat = f.categoria.value, km = cat === 'chilometri';
@@ -5212,6 +5318,8 @@
       if (conImposta.length) f.iva.value = Math.round(conImposta.reduce((t, r) => t + Number(r.imposta), 0) * 100) / 100;
       normali.forEach(c => { c.hidden = km; });
       chilometri.forEach(c => { c.hidden = !km; });
+      cAr.hidden = !km || tappe.length > 0;
+      mostraTorna();
       cOspiti.forEach(c => { c.hidden = cat !== 'ristorante'; });
       const val = (f.valuta.value || '').toUpperCase();
       cCambio.hidden = km || !val || val === n.valuta;
@@ -5294,7 +5402,12 @@
     Object.values(f).forEach(x => x.addEventListener('input', aggiorna));
     f.categoria.addEventListener('change', aggiorna);
     f.ar.addEventListener('change', aggiorna);
-    f.veicolo.addEventListener('change', () => { disegnaPercorso(); aggiorna(); });
+    // un veicolo in miglia invece che in km (o viceversa): i km calcolati si riscrivono nella sua unità
+    f.veicolo.addEventListener('change', () => {
+      if (percorsoValido() && f.km.value !== '' && Number(f.km.value) === kmCalcolati) f.km.value = kmPercorso();
+      if (percorso) kmCalcolati = kmPercorso();
+      disegnaPercorso(); aggiorna();
+    });
     f.valuta.addEventListener('change', chiediCambio);
     f.data.addEventListener('change', () => { if (!cCambio.hidden) chiediCambio(); });
     f.cambio.addEventListener('input', () => { fonte = null; });
@@ -5442,7 +5555,8 @@
       // migrazione 53: km di sola andata, andata e ritorno e il percorso calcolato (se vale ancora per questi indirizzi)
       if (km) Object.assign(dati, { veicolo_id: f.veicolo.value, km_tratta: f.km.value, andata_ritorno: f.ar.checked,
         km: f.km.value === '' ? '' : String(Number(f.km.value) * (f.ar.checked ? 2 : 1)),
-        percorso_id: percorsoValido() ? percorso.id : null, partenza: f.partenza.value, arrivo: f.arrivo.value });
+        percorso_id: percorsoValido() ? percorso.id : null, partenza: f.partenza.value.trim(), arrivo: f.arrivo.value.trim(),
+        tappe: tappe.map(i => i.value.trim()) });
       else Object.assign(dati, { esercente: f.esercente.value, citta: f.citta.value, paese: f.paese.value, importo: f.importo.value, valuta: val,
         cambio: val !== n.valuta ? f.cambio.value : null, cambio_fonte: fonte, iva: f.iva.value, pagato_con: f.pagato.value,
         ospiti_interni: f.categoria.value === 'ristorante' ? f.interni.value : null,
@@ -5451,7 +5565,8 @@
       if (lettaNuova) dati.letta = lettaNuova;
       // i campi che mancano, per nome e in rosso (prima diceva solo «completa…»)
       const obbligatori = [[f.data, T.data_spesa], [f.categoria, T.categoria], [f.descrizione, T.motivo]].concat(km
-        ? [[f.veicolo, T.veicolo], [f.partenza, T.partenza], [f.arrivo, T.arrivo], [f.km, T.km_tratta]]
+        ? [[f.veicolo, T.veicolo], [f.partenza, T.partenza], ...tappe.map((c, i) => [c, T.tappa_n(i + 1)]), [f.arrivo, T.arrivo],
+          [f.km, tappe.length ? T.km_giro : T.km_tratta]]
         : [[f.importo, T.importo], [f.valuta, T.valuta], [f.pagato, T.pagato_con]]);
       // note della SRL, spese di trasferta in Italia: la città (nel comune della sede sono imponibili)
       if (!km && n.societa_paese === 'IT' && TRASFERTA_IT.includes(f.categoria.value)
@@ -5483,7 +5598,7 @@
           risultato, avvisi),
         anteprima),
       el('datalist', { id: 'lista-paesi' }, PAESI.map(p => el('option', { value: p }))),
-      el('datalist', { id: 'lista-valute' }, VALUTE.map(v => el('option', { value: v }))), listaDa, listaA,
+      el('datalist', { id: 'lista-valute' }, VALUTE.map(v => el('option', { value: v }))),
       el('div', { class: 'azioni-modulo' }, invia, rileggi,
         el('button', { class: 'btn', type: 'button', onclick: () => (fileCambiati ? apriNota(n.id) : chiudi()) }, T.annulla), msg));
     disegnaIva();
@@ -5492,6 +5607,7 @@
     f.categoria.addEventListener('change', disegnaFile);
     form.addEventListener('input', e => { const c = e.target.closest('.campo'); if (c) c.classList.remove('manca'); });
     form.addEventListener('change', e => { const c = e.target.closest('.campo'); if (c) c.classList.remove('manca'); });
+    disegnaLuoghi();
     aggiorna();
     disegnaPercorso();
     if (f.categoria.value === 'chilometri' || !s.id) percorsoAttivo().then(x => { conPercorso = x; disegnaPercorso(); });
@@ -5506,7 +5622,7 @@
     const intest = [...(conPersona ? [T.cognome, T.nome, T.identificativo, T.nota_col, T.approvata_il, T.rimborso] : []),
       T.data_spesa, T.categoria, T.motivo, T.esercente, T.citta, T.paese, T.importo, T.valuta, T.iva_col, T.iva_per_aliquota, T.importo_esente,
       T.cambio_col, T.importo_nota, T.valuta_nota,
-      T.rimborsabile, T.pagato_con, T.km, T.andata_ritorno, T.tariffa, T.partenza, T.arrivo, T.ospiti_interni, T.ospiti_esterni, T.cliente, T.commessa,
+      T.rimborsabile, T.pagato_con, T.km, T.andata_ritorno, T.tariffa, T.partenza, T.tappe, T.arrivo, T.ospiti_interni, T.ospiti_esterni, T.cliente, T.commessa,
       T.rifatturabile_lbl, T.trasferta_nota, T.fisco_col, T.imponibile_col, T.fisco_motivo, T.avvisi];
     const righe = [intest];
     for (const s of spese) {
@@ -5518,7 +5634,7 @@
         (s.iva_righe || []).map(r => `${n2(r.aliquota)}%: ${n2(r.imponibile)} + ${n2(r.imposta)}`).join('; '), n2(s.importo_esente),
         n2(s.cambio), n2(s.importo_nota), s.valuta_nota, s.rimborsabile ? T.si : T.no,
         s.pagato_con && s.km == null ? T['pag_' + s.pagato_con] : '', n2(s.km), s.km != null ? (s.andata_ritorno ? T.si : T.no) : '',
-        n2(s.tariffa), s.partenza, s.arrivo, s.ospiti_interni,
+        n2(s.tariffa), s.partenza, (s.tappe || []).join(' → '), s.arrivo, s.ospiti_interni,
         s.ospiti_esterni, s.cliente, s.commessa || '', s.commessa ? (s.rifatturabile === false ? T.no : T.si) : '',
         s.trasferta || '', s.fisco ? T['fisco_' + s.fisco.esito] || s.fisco.esito : '', s.fisco ? n2(s.fisco.imponibile) : '',
         s.fisco ? motiviFisco(s.fisco) : '',
@@ -5657,7 +5773,7 @@ tfoot td{border-top:1.5px solid #1f2328;border-bottom:0;font-weight:700}
       const km = s.categoria === 'chilometri', u = s.unita || 'km';
       const sotto = [
         km ? `${num(s.km)} ${u}${s.andata_ritorno ? ' (' + T.andata_ritorno.toLowerCase() + ')' : ''} × ${num4(s.tariffa)} ${s.valuta}/${u}`
-          + ` · ${s.partenza || ''} → ${s.arrivo || ''}` : [s.esercente, s.citta, s.paese].filter(Boolean).join(', '),
+          + ` · ${itinerario(s)}` : [s.esercente, s.citta, s.paese].filter(Boolean).join(', '),
         s.fisco ? `${T.fisco_col}: ${fiscoTesto(s.fisco)}` : null,
         s.iva_righe || s.importo_esente ? `${T.iva_col} ${ivaTesto(s.iva_righe, s.valuta, s.importo_esente)}` : null,
         s.ospiti_interni ? `${T.st_colleghi}: ${s.ospiti_interni}` : null,
@@ -6091,7 +6207,7 @@ tfoot td{border-top:1.5px solid #1f2328;border-bottom:0;font-weight:700}
         el('td', {}, data(r.data)),
         persone.checked ? el('td', {}, r.persona) : null,
         el('td', {}, r.descrizione || '', el('span', { class: 'sotto' }, [nomeCategoria(r.categoria), r.esercente,
-          r.km != null ? `${num(r.km)} ${r.unita || 'km'} · ${r.partenza || ''} → ${r.arrivo || ''}` : null].filter(Boolean).join(' · '))),
+          r.km != null ? `${num(r.km)} ${r.unita || 'km'} · ${itinerario(r)}` : null].filter(Boolean).join(' · '))),
         el('td', { class: 'num' }, soldi(r.importo, r.valuta)),
         el('td', { class: 'num' }, r.in_commessa != null ? soldi(r.in_commessa, c.valuta) : el('span', { class: 'attenzione' }, T.cambio_mancante_riga)),
         el('td', {}, T.nota_n(r.numero), el('span', { class: 'sotto' }, T['nota_' + r.stato] || r.stato)),
@@ -6158,7 +6274,7 @@ tfoot td{border-top:1.5px solid #1f2328;border-bottom:0;font-weight:700}
     const tr = righe.map((r, i) => `<tr><td class="n">${i + 1}</td><td class="d">${escH(data(r.data))}</td>
       ${conPersone ? `<td>${escH(r.persona)}</td>` : ''}
       <td>${escH(r.descrizione || '')}<span class="pic">${escH([nomeCategoria(r.categoria), r.esercente,
-        r.km != null ? `${num(r.km)} ${r.unita || 'km'} · ${r.partenza || ''} → ${r.arrivo || ''}` : null].filter(Boolean).join(' · '))}</span></td>
+        r.km != null ? `${num(r.km)} ${r.unita || 'km'} · ${itinerario(r)}` : null].filter(Boolean).join(' · '))}</span></td>
       ${estere ? `<td class="num">${escH(soldi(r.importo, r.valuta))}</td>` : ''}
       <td class="num">${escH(r.in_commessa != null ? soldi(r.in_commessa, c.valuta) : T.cambio_mancante_riga)}</td>
       ${interno ? `<td>${escH(T.nota_n(r.numero))}<span class="pic">${escH(T['nota_' + r.stato] || r.stato)}</span></td>
