@@ -170,6 +170,7 @@ tr.cliccabile{cursor:pointer} tr.cliccabile:hover td{background:var(--surface-2)
   background:var(--surface); border:1px solid var(--line); border-radius:7px; padding:8px 10px; width:100%}
 .campo textarea{min-height:64px; resize:vertical}
 .campo .aiuto{font-size:12px; color:var(--faint)}
+.campo.in-alto{align-self:start}
 .campo .aiuto.errore{color:var(--neg)}
 .campo input.errato{border-color:var(--neg)}
 .btn.link{border:none; background:none; color:var(--accent); padding:2px 0; justify-self:start; display:inline-flex; width:auto}

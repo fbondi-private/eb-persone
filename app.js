@@ -5188,7 +5188,8 @@
       finally { bCalcola.disabled = false; }
     });
     const cKm = campo(T.km_tratta, f.km);
-    const chilometri = [campo(T.veicolo, f.veicolo), campo(T.partenza, f.partenza), campo(T.arrivo, f.arrivo),
+    const chilometri = [campo(T.veicolo, f.veicolo, null, 'in-alto'), campo(T.partenza, f.partenza, T.casa_senza_civico, 'in-alto'),
+      campo(T.arrivo, f.arrivo, null, 'in-alto'),
       el('div', { class: 'campo largo percorso' }, el('div', { class: 'azioni-modulo', style: 'margin:0' }, bCalcola, statoP), boxMappa),
       cKm, el('label', { class: 'campo spunta' }, f.ar, T.andata_ritorno),
       el('p', { class: 'spiega largo', style: 'margin:0' }, T.casa_lavoro)];
