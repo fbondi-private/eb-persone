@@ -4,10 +4,13 @@
 // Per ogni pagina si cerca il codice fiscale del dipendente: le buste ne hanno uno solo, i riepiloghi
 // nessuno o tanti (e si lasciano stare). Pagine di fila con lo stesso codice fiscale sono la stessa
 // busta. Dalla busta si leggono:
-//  - il mese, sotto «PERIODO LIQUIDAZIONE» (es. «OTTOBRE 2026»; la tredicesima a parte);
+//  - il mese, sotto «PERIODO LIQUIDAZIONE» (es. «OTTOBRE 2026»); la tredicesima e la quattordicesima sono
+//    scritte «13 MENSILITA'2026» (o «TREDICESIMA 2026»);
 //  - le ferie, nella colonna sotto «_FERIE_»: residuo dell'anno prima, maturate, godute, saldo;
 //  - i permessi, sotto «ROL/PAR.»: gli stessi quattro numeri, in ore.
 // Un saldo vale solo se torna: anno prima + maturato − goduto = saldo. Se non torna non si salva.
+// Dalla tredicesima (e quattordicesima) i saldi non si prendono: ripete quelli del mese prima, e salvati al
+// 31/12 nascondevano le ferie di dicembre (corretto il 23/12/2026).
 //
 // Tutto nel browser: il PDF non esce dal computer prima del caricamento, e ogni dipendente riceve
 // solo le sue pagine (divise con pdf-lib).
@@ -27,7 +30,8 @@
   const NUMERO = /^-?\d{1,3}(?:\.\d{3})*,\d{2}$/;
   const MESI = ['gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno', 'luglio', 'agosto',
     'settembre', 'ottobre', 'novembre', 'dicembre'];
-  const AGGIUNTIVE = { tredicesima: 'tredicesima', quattordicesima: 'quattordicesima' };
+  // «13 MENSILITA'2026», «13^ MENSILITA' 2026», «TREDICESIMA 2026», «TREDICESIMA MENSILITA' 2026»; idem la 14ª
+  const AGGIUNTIVA = /(?:^|\s)(?:(13|14)\s*(?:\^|°|ª|A|MA|ESIMA)?\s*MENSILIT\S*?|(TREDICESIMA|QUATTORDICESIMA)(?:\s+MENSILIT\S*?)?)\s*(20\d\d)(?!\d)/i;
 
   const numero = s => Number(String(s).replace(/\./g, '').replace(',', '.'));
 
@@ -66,16 +70,21 @@
     const cf = [...new Set(testo.match(CF) || [])];
     const r = { cf, mese: null, aggiuntiva: null, ferie: null, rol: null, nome: '' };
     if (cf.length !== 1) return r;
-    // il mese: la prima parola che è un mese (o la tredicesima) sotto «PERIODO», seguita dall'anno
+    // il mese: la prima parola che è un mese sotto «PERIODO», seguita dall'anno; prima si guarda se è una
+    // mensilità aggiuntiva
     const per = pp.find(w => /^PERIODO$/i.test(w.s));
     if (per) {
       const sotto = pp.filter(w => w.y > per.y && w.y < per.y + 40 && w.x < per.x + 120).sort((a, b) => a.y - b.y || a.x - b.x);
-      for (let i = 0; i < sotto.length; i++) {
+      const agg = sotto.map(w => w.s).join(' ').match(AGGIUNTIVA);
+      if (agg) {
+        r.aggiuntiva = agg[1] === '13' || /^TRED/i.test(agg[2] || '') ? 'tredicesima' : 'quattordicesima';
+        r.mese = `${agg[3]}-${r.aggiuntiva === 'tredicesima' ? '12' : '06'}`;
+      }
+      for (let i = 0; !agg && i < sotto.length; i++) {
         const k = sotto[i].s.toLowerCase();
         const anno = sotto.slice(i + 1, i + 3).map(w => w.s).find(s => /^20\d\d$/.test(s));
         if (!anno) continue;
         if (MESI.includes(k)) { r.mese = `${anno}-${String(MESI.indexOf(k) + 1).padStart(2, '0')}`; break; }
-        if (AGGIUNTIVE[k]) { r.aggiuntiva = AGGIUNTIVE[k]; r.mese = `${anno}-${k === 'tredicesima' ? '12' : '06'}`; break; }
       }
     }
     // ferie e permessi
@@ -186,6 +195,8 @@
       if (p.ferie) b.ferie = p.ferie;
       if (p.rol) b.rol = p.rol;
     });
+    // la mensilità aggiuntiva ripete i saldi del mese prima: non sono quelli di fine dicembre (o giugno)
+    out.forEach(b => { if (b.aggiuntiva) b.ferie = b.rol = null; });
     return out;
   }
 

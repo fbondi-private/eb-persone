@@ -955,7 +955,7 @@
       .sort((a, b) => ORDINE_DOC.indexOf(a.categoria) - ORDINE_DOC.indexOf(b.categoria));
     const righe = docs.map(d => el('tr', {},
       el('td', {}, d.titolo, el('span', { class: 'sotto' }, T['cat_' + d.categoria])),
-      el('td', {}, d.mese ? new Date(d.mese + 'T00:00:00').toLocaleDateString(loc(), { month: 'long', year: 'numeric' }) : data(d.caricato_il)),
+      el('td', {}, periodoDoc(d)),
       el('td', {}, d.presa_visione_richiesta
         ? (d.presa_visione_il ? el('span', { class: 'stato approvata' }, T.presa_visione_il(data(d.presa_visione_il)))
                               : el('span', { class: 'stato richiesta' }, T.da_leggere)) : ''),
@@ -2456,7 +2456,7 @@
       conPersona ? el('td', {}, d.persona) : null,
       el('td', {}, d.titolo, el('span', { class: 'sotto' }, T['cat_' + d.categoria] +
         (d.visibile_dipendente ? '' : ' · ' + T.nascosto))),
-      el('td', {}, d.mese ? new Date(d.mese + 'T00:00:00').toLocaleDateString(loc(), { month: 'long', year: 'numeric' }) : data(d.caricato_il)),
+      el('td', {}, periodoDoc(d)),
       el('td', {}, d.visibile_dipendente ? (d.prima_apertura ? T.aperto_il(data(d.prima_apertura)) : T.mai_aperto) : '',
         d.presa_visione_richiesta ? el('span', { class: 'sotto' }, d.presa_visione_il ? T.presa_visione_il(data(d.presa_visione_il)) : T.da_leggere) : null),
       el('td', { class: 'azioni' },
@@ -3525,7 +3525,7 @@
           el('td', {}, b.zona ? T.bu_zona(b.zona.pagina + 1, b.zona.n) : T.bu_pagine(b.pagine.map(i => i + 1).join(', '))),
           el('td', {}, sel, b.nome ? el('div', { class: 'sotto' },
             T.bu_nel_pdf([b.titolo_persona, b.nome].filter(Boolean).join(' '))) : null),
-          el('td', {}, b.titolo),
+          el('td', {}, b.titolo, b.incerto ? el('div', { class: 'msg err' }, T.bu_mese_incerto) : null),
           ...(uk ? [el('td', { class: 'num', style: 'white-space:nowrap' }, sterline(b.lordo)),
             el('td', { class: 'num', style: 'white-space:nowrap' }, sterline(b.netto))]
             : [el('td', { class: 'num', style: 'white-space:nowrap' }, saldoTesto(b.ferie, T.bu_gg)),
@@ -3632,7 +3632,11 @@
         const buste = Cedolini.buste(pagine).map(b => {
           const p = b.cf ? perCf.get(b.cf) : b.ni ? perNi.get(b.ni) : null;
           const mese = b.mese || meseFile || oggi().slice(0, 7);
-          return { ...b, mese, pid: p ? p.id : null, prendi: !!p, sostituisci: false,
+          // il mese non letto sulla busta è un'ipotesi (nome del file): si avvisa, la busta non è già spuntata
+          // e i saldi non si salvano, perché non si sa a che data valgono
+          const incerto = !b.mese;
+          return { ...b, mese, incerto, ferie: incerto ? null : b.ferie, rol: incerto ? null : b.rol,
+            pid: p ? p.id : null, prendi: !!p && !incerto, sostituisci: false,
             titolo: titoloBusta(mese, b.aggiuntiva, b.formato) };
         });
         lettura = { byte, nome: fl.name, buste };
@@ -3657,6 +3661,14 @@
 
   // filtri della pagina Documenti: azienda, persona, anno e mese (restano finché la pagina è aperta)
   const filtriArchivio = { societa: '', persona: '', anno: '', mese: '' };
+  // il periodo di un documento nelle tabelle: il mese, ma per la mensilità aggiuntiva «Tredicesima 2026» (sta in
+  // dicembre solo per l'ordine e i filtri: segnalato da Franco il 23/12/2026)
+  function periodoDoc(d) {
+    if (!d.mese) return data(d.caricato_il);
+    const agg = d.categoria === 'cedolino' && /tredicesima|quattordicesima/i.exec(d.titolo || '');
+    return agg ? `${T['mens_' + agg[0].toLowerCase()]} ${d.mese.slice(0, 4)}`
+      : new Date(d.mese + 'T00:00:00').toLocaleDateString(loc(), { month: 'long', year: 'numeric' });
+  }
   const nomeMese = i => new Date(2026, i, 1).toLocaleDateString(loc(), { month: 'long' });
   function selectFiltro(etichetta, tutti, valore, opzioni, cambia) {
     return el('select', { class: 'filtro', 'aria-label': etichetta, onchange: e => cambia(e.target.value) },
