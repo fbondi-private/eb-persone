@@ -475,6 +475,8 @@ table.cal tr.totale th.nome{background:var(--surface-2); color:var(--ink-2)}
 .timb-totali span{display:block; font-size:12px; color:var(--muted)}
 .timb-totali strong{font-size:18px; font-variant-numeric:tabular-nums}
 .timb-totali .attenzione strong{color:var(--warn)}
+tr.settimana td{background:var(--surface-2); font-weight:600; border-bottom:1px solid var(--line)} tr.settimana .sotto{font-weight:400}
+td.diff-giorno{color:var(--muted)}
 td.num.piu{color:var(--pos)} td.num.meno{color:var(--warn)} td.attenzione{color:var(--warn); font-weight:600}
 tr.futuro td{color:var(--faint)}
 tr.scelta td{background:var(--accent-soft)}
@@ -490,3 +492,144 @@ tr.scelta td{background:var(--accent-soft)}
 .card.guida .guida-app{margin:12px 0 6px; padding:10px 12px; border-radius:10px; background:var(--accent-soft); border-left:3px solid var(--accent); font-size:13.5px}
 .card details{margin:6px 0}
 .card details summary{cursor:pointer; font-weight:600; font-size:13.5px; color:var(--muted)}
+
+/* ---------- la pagina «Oggi» (26/12/2026) ---------- */
+:root{--og-piu:#2f7fe0}
+.avviso.con-azione{display:flex; align-items:center; gap:12px; padding:8px 8px 8px 16px}
+.avviso button{flex:none; min-height:36px; margin-left:auto; padding:4px 14px; border:0; border-radius:8px; cursor:pointer;
+  font-weight:600; color:inherit; background:color-mix(in srgb, currentColor 20%, transparent)}
+.og-saluto{margin:0 0 14px}
+.og-saluto h1{font-size:24px}
+.og-saluto p{margin:2px 0 0; color:var(--muted)}
+.og{display:grid; grid-template-columns:minmax(0,1.25fr) minmax(0,1fr); gap:16px; align-items:start}
+.og-stato{border-width:1.5px}
+.og-stato.s-al_lavoro{background:var(--pos-soft); border-color:var(--sem-verde)}
+.og-stato.s-in_pausa{background:var(--warn-soft); border-color:var(--sem-arancio)}
+.og-riga{display:flex; align-items:center; font-size:18px; font-weight:650}
+.og-ore{display:flex; align-items:baseline; gap:8px; margin:8px 0 6px; color:var(--ink-2)}
+.og-ore strong{font-size:38px; line-height:1.1; font-weight:650; color:var(--ink); font-variant-numeric:tabular-nums}
+.og-barra{display:flex; height:8px; border-radius:4px; overflow:hidden; background:color-mix(in srgb, var(--ink) 11%, transparent)}
+.og-barra i{display:block; height:100%; background:var(--sem-verde)}
+.og-barra i.piu{background:var(--og-piu)}
+.og-azioni{display:flex; flex-wrap:wrap; gap:10px; margin:14px 0 0}
+.og-azioni .btn{flex:1 1 130px; justify-content:center; min-height:56px; border-width:1.5px; border-radius:12px; font-size:16px; font-weight:600}
+.og-azioni .btn.og-uno{flex-basis:100%; min-height:62px; font-size:17.5px}
+.og-tratti{margin:12px 0 0; color:var(--ink-2); font-size:14px; font-variant-numeric:tabular-nums}
+.og-stato > .spiega{margin-top:12px}
+.og-settimana{margin:14px 0 0; padding:12px 0 0; border-top:1px solid color-mix(in srgb, var(--ink) 10%, transparent)}
+.og-settimana p{display:flex; justify-content:space-between; margin:0 0 8px; font-size:14px; color:var(--ink-2)}
+.og-settimana strong{color:var(--ink); font-variant-numeric:tabular-nums}
+.og-striscia{display:flex; gap:6px; margin:0; padding:0; list-style:none}
+.og-striscia li{flex:1; display:flex; flex-direction:column; align-items:center; gap:2px; font-size:12px; color:var(--muted)}
+.og-striscia li.oggi{color:var(--ink); font-weight:650}
+.og-striscia small{font-size:12px; font-variant-numeric:tabular-nums}
+.og-colonna{position:relative; width:100%; max-width:46px; height:44px; margin-bottom:2px}
+.og-colonna i{position:absolute; left:0; right:0; bottom:0; border-radius:4px; background:var(--sem-verde)}
+.og-colonna i.fondo-g{background:color-mix(in srgb, var(--ink) 11%, transparent)}
+.og-colonna i.piu{background:var(--og-piu)}
+.og-testo{border:0; background:none; min-height:40px; margin:6px 0 -8px; padding:6px 0; color:var(--accent-ink); font-size:14px; cursor:pointer; text-align:left}
+.og-testo:hover{text-decoration:underline}
+.og-dimenticato{margin:10px 0 0}
+.og-dimenticato .timb-lista{margin:0 0 12px; padding:0; border:0}
+.og-stato .modulo, .og-voce .modulo{grid-template-columns:1fr 1fr; gap:10px; margin-top:10px; align-items:start}
+/* collaboratore esterno: tre stati */
+.og-tre{display:grid; gap:8px; margin:0 0 4px}
+.og-tre button{display:flex; align-items:center; min-height:56px; padding:8px 14px; border:1.5px solid var(--line); border-radius:12px;
+  background:var(--surface); color:var(--ink); font-size:16px; text-align:left; cursor:pointer}
+.og-tre button[aria-pressed="true"]{font-weight:650; border-color:var(--accent); background:var(--accent-soft)}
+.og-tre button[aria-pressed="true"]::after{content:"✓"; margin-left:auto; color:var(--accent-ink); font-weight:700}
+/* cose da fare */
+.og-fare{padding:0}
+.og-fare h2{margin:0; padding:14px 18px 6px}
+.og-voce{padding:12px 18px; border-top:1px solid var(--line-soft)}
+.og-voce p{margin:0; font-weight:600; overflow-wrap:anywhere}
+.og-voce small{display:block; color:var(--muted); font-size:13px}
+.og-voce .msg{font-weight:400}
+.og-fila{display:flex; flex-wrap:wrap; align-items:center; gap:8px}
+.og-fila > div{flex:1 1 200px}
+/* scorciatoie */
+.icona-tratto{width:22px; height:22px; flex:none; stroke:currentColor; fill:none; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round}
+.og-scelte{display:grid; grid-template-columns:1fr 1fr; gap:10px; margin:0 0 16px}
+.og-scelte button{display:flex; flex-direction:column; justify-content:space-between; gap:8px; min-height:84px; padding:12px; border:1px solid var(--line);
+  border-radius:14px; background:var(--surface); color:var(--ink); font-size:14.5px; font-weight:600; line-height:1.3; text-align:left; cursor:pointer; box-shadow:var(--shadow)}
+.og-scelte button:last-child:nth-child(odd){grid-column:1 / -1}
+.og-scelte button:hover, .og-tre button:hover{border-color:var(--faint)}
+.og-scelte .icona-tratto{color:var(--accent-ink)}
+/* chi oggi non c'è */
+.og-team ul{list-style:none; margin:0; padding:0}
+.og-team li{display:flex; align-items:center; gap:10px; padding:7px 0; font-size:14.5px}
+.og-team li i{flex:none; width:11px; height:11px; border-radius:3px; background:var(--cal-assente)}
+.og-team li i.trasferta{background:var(--cal-trasferta)}
+.og-team li span:last-child{margin-left:auto; text-align:right; color:var(--muted); font-size:13.5px}
+/* stato e pulsanti in testata, in tutte le pagine (computer) */
+.pillola{display:flex; align-items:center; gap:6px; padding:4px 5px 4px 13px; border:1px solid var(--line); border-radius:22px; font-size:13.5px; font-weight:600; font-variant-numeric:tabular-nums}
+.pillola .btn{border-radius:16px}
+/* le mie ore, per settimana */
+.og-sett{border-top:1px solid var(--line-soft)}
+.card details.og-sett{margin:0}
+.card details.og-sett > summary{display:flex; justify-content:space-between; align-items:center; min-height:46px; color:var(--ink); font-size:14.5px; list-style:none}
+.og-sett > summary::-webkit-details-marker{display:none}
+.og-sett > summary span::before{content:"›"; display:inline-block; width:16px; color:var(--muted); transition:transform .15s}
+.og-sett[open] > summary span::before{transform:rotate(90deg) translateY(4px)}
+.og-sett strong{font-variant-numeric:tabular-nums}
+.og-sett ul{list-style:none; margin:0; padding:0 0 10px 16px}
+.og-sett li{display:flex; gap:12px; align-items:baseline; padding:6px 0; font-size:14px}
+.og-pezzo{display:inline-block; margin-right:10px; white-space:nowrap}
+.og-ore + .og-sett, .card .spiega + details.og-sett{margin-top:12px}
+.og-sett li .og-g{flex:none; width:74px; color:var(--muted)}
+.og-sett li .og-quando{flex:1; min-width:0; font-variant-numeric:tabular-nums}
+.og-sett li .og-testo{display:block; min-height:36px; margin:0}
+.og-sett li small{display:block; color:var(--muted); font-size:12.5px}
+.og-sett li small .btn{margin-left:8px}
+.og-sett li strong.piu{color:var(--og-piu)}
+.card details.og-apri > summary{color:var(--accent-ink); min-height:40px; padding-top:8px}
+/* «Altro» */
+.og-altro{list-style:none; padding:4px 0}
+.og-altro li + li{border-top:1px solid var(--line-soft)}
+.og-altro button{display:flex; align-items:center; width:100%; min-height:52px; padding:8px 18px; border:0; background:none; color:var(--ink); font-size:15.5px; text-align:left; cursor:pointer}
+.og-altro .conta{margin-left:auto}
+.og-passi{margin:10px 0 0; padding-left:18px; font-size:14px}
+.og-altro .conta, .fondo .conta{display:inline-block; min-width:18px; padding:0 5px; border-radius:9px; background:var(--accent); color:#fff; font-size:11px; line-height:18px; text-align:center; font-weight:600}
+/* la barra in basso: solo sul telefono */
+.fondo{display:none}
+form.card{scroll-margin-top:110px}
+@media (max-width:760px){
+  .og{display:flex; flex-direction:column; gap:0}
+  .og > div{display:contents}
+  .og > div > *{width:100%}
+  .og-1{order:1} .og-2{order:2} .og-3{order:3} .og-4{order:4}
+  .pillola{display:none}
+  .fondo{position:fixed; left:0; right:0; bottom:0; z-index:6; display:flex; background:var(--surface); border-top:1px solid var(--line);
+    padding-bottom:env(safe-area-inset-bottom)}
+  .fondo button{flex:1; min-width:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px; min-height:58px; padding:6px 2px;
+    border:0; background:none; color:var(--muted); font-size:11.5px; cursor:pointer}
+  .fondo button[aria-current="page"]{color:var(--accent-ink); font-weight:650}
+  .fondo-icona{position:relative; display:inline-flex}
+  .fondo-icona .semaforo{position:absolute; top:-2px; right:-9px; margin:0}
+  .fondo-icona .semaforo.s-niente, .fondo-icona .semaforo.s-fuori{display:none}
+  .fondo-icona .conta{position:absolute; top:-6px; left:14px}
+  .con-fondo .schede, .con-fondo #esci{display:none}
+  .con-fondo main{padding-bottom:86px}
+  .con-fondo .avviso{bottom:70px; width:max-content}
+  .con-fondo .striscia-novita{bottom:124px}
+  .avviso{font-size:14.5px}
+  .avviso button{min-height:44px}
+  /* comodo col dito; sotto i 16px l'iPhone ingrandisce la pagina a ogni campo */
+  .btn:not(.piccolo){min-height:44px}
+  .campo input:not([type="checkbox"]), .campo select, .campo textarea, select.filtro, .acc-box input{font-size:16px; min-height:44px}
+  /* elenchi personali: ogni riga una scheda, con i pulsanti sempre in vista */
+  .tabella-box.a-schede{overflow:visible; margin:10px 0 0}
+  .a-schede table, .a-schede tbody, .a-schede tr, .a-schede td{display:block; width:auto}
+  .a-schede thead{display:none}
+  .a-schede tr{margin:0 0 10px; padding:12px 14px; border:1px solid var(--line); border-radius:12px}
+  .a-schede tr:last-child{margin-bottom:0}
+  .a-schede td{padding:2px 0; border:0; text-align:left; font-size:14px; overflow-wrap:anywhere}
+  .a-schede td:empty{display:none}
+  .a-schede td:first-child{font-weight:600; font-size:15px}
+  .a-schede td[data-t]::before{content:attr(data-t) ": "; color:var(--muted); font-size:13px}
+  .a-schede td.azioni{display:flex; flex-wrap:wrap; gap:8px; margin-top:8px; white-space:normal}
+  .a-schede td.azioni:empty{display:none}
+  .a-schede td .btn{min-height:44px; margin:0; justify-content:center; font-size:14.5px}
+  .a-schede td.azioni .btn{flex:1 1 120px}
+}
+@media print{.fondo, .pillola{display:none!important}}
