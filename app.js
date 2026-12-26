@@ -2148,7 +2148,7 @@
       }
       case 'sponsor': {
         const s = v.s;
-        return comune(T.fare_sponsor(T['scad_' + s.tipo] || s.tipo, v.nome), [el('small', { class: 'urg' }, `${maiuscola(giornoParole(s.data))}, ${T.sp_giorni(s.giorni)}`)],
+        return comune(T.fare_sponsor(T['scad_' + s.tipo] || s.tipo, v.nome), [el('small', { class: 'urg' }, s.tipo === 'rtw_mancante' ? T.fare_rtw_mancante(giornoParole(s.data), s.giorni < 0) : `${maiuscola(giornoParole(s.data))}, ${T.sp_giorni(s.giorni)}`)],
           o.scheda ? null : b(T.apri_scheda, () => apriLavoratore(s.persona_id)));
       }
       case 'licenza':
@@ -3403,8 +3403,8 @@
       el('div', { class: 'due' },
         el('section', { class: 'card elenco-voci' }, el('h2', {}, T.sp_scadenze), scad.length ? scad.map(s => el('button', { class: 'voce-lista', type: 'button',
           onclick: () => apriLavoratore(s.persona_id) },
-          el('span', {}, el('strong', {}, s.persona), el('small', {}, `${T['scad_' + s.tipo] || s.tipo}, ${data(s.data)}`)),
-          el('span', { class: 'segni' }, el('span', { class: 'stato ' + (LIVELLO_STATO[s.livello] || 'info') }, T.sp_giorni(s.giorni)))))
+          el('span', {}, el('strong', {}, s.persona), el('small', {}, s.tipo === 'rtw_mancante' ? T.scad_rtw_mancante : `${T['scad_' + s.tipo] || s.tipo}, ${data(s.data)}`)),
+          el('span', { class: 'segni' }, el('span', { class: 'stato ' + (LIVELLO_STATO[s.livello] || 'info') }, s.tipo === 'rtw_mancante' ? T.sez_fare : T.sp_giorni(s.giorni)))))
           : el('p', { class: 'vuoto' }, T.sp_nessuna_scadenza)),
         el('section', { class: 'card elenco-voci' }, el('h2', {}, T.sp_da_completare), mancanti.length ? mancanti.map(p => el('button', { class: 'voce-lista', type: 'button',
           onclick: () => apriLavoratore(p.id) },
