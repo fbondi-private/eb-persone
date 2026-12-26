@@ -9,7 +9,6 @@
   let L = 'it', T = window.TESTI.it;
   let profilo = null;           // { persona, ruoli } da hr.chi_sono()
   let societa = [];             // hr.societa_elenco()
-  let daDecidere = 0;
 
   const $ = id => document.getElementById(id);
 
@@ -330,35 +329,55 @@
     { id: 'mieidati', area: 'mio', t: 'sez_miei_dati', se: () => mieiDati(), vista: vistaMieiDati },
     // la voce «Altro» della barra in basso, solo sul telefono
     { id: 'altro', area: 'mio', t: 'fondo_altro', telefono: true, se: () => dipendente() || collaboratore(), vista: vistaAltro },
-    { id: 'richieste', area: 'gestione', t: 'sez_richieste', se: () => gestore() || consulente(), vista: vistaRichieste },
-    { id: 'calendario', area: 'gestione', t: 'sez_calendario', se: () => gestore() || consulente(), vista: vistaCalendario },
-    { id: 'note', area: 'gestione', t: 'sez_note', se: () => gestore() || consulente(), vista: vistaNoteUfficio },
-    { id: 'commesse', area: 'gestione', t: 'sez_commesse', se: () => gestore() || ha('direzione'), vista: vistaCommesse },
-    { id: 'indisponibilita', area: 'gestione', t: 'sez_indisponibilita', se: gestore, vista: vistaIndisponibilita },
-    { id: 'persone', area: 'gestione', t: 'sez_persone', se: () => gestore() || consulente(), vista: vistaPersone },
-    { id: 'archivio', area: 'gestione', t: 'sez_archivio', se: () => gestore() || consulente(), vista: vistaArchivio },
-    { id: 'presenze', area: 'gestione', t: 'sez_presenze', se: () => gestore() || consulente(), vista: vistaPresenze },
-    { id: 'sponsor', area: 'gestione', t: 'sez_sponsor', se: () => puoSponsor(), vista: vistaSponsor },
-    { id: 'obblighi', area: 'gestione', t: 'sez_obblighi', se: () => puoSponsor(), vista: vistaObblighi },
-    { id: 'riepilogo', area: 'gestione', t: 'sez_riepilogo', se: () => ha('direzione'), vista: vistaRiepilogo },
+    // area «Gestione» (26/12/2026, dal modello mockup-gestione.html scelto da Franco): poche voci di menu, una per lavoro;
+    // le sezioni della stessa voce (gruppo) sono schede in cima alla pagina. Gli indirizzi di prima (#richieste…) valgono ancora.
+    { id: 'fare', area: 'gestione', gruppo: 'fare', t: 'sez_fare', se: () => gestore() || puoSponsor(), vista: vistaFare },
+    { id: 'calendario', area: 'gestione', gruppo: 'calendario', t: 'sez_calendario', se: () => gestore() || consulente(), vista: vistaCalendario },
+    { id: 'richieste', area: 'gestione', gruppo: 'calendario', t: 'sez_richieste', se: () => gestore() || consulente(), vista: vistaRichieste },
+    { id: 'indisponibilita', area: 'gestione', gruppo: 'calendario', t: 'sez_indisponibilita', se: gestore, vista: vistaIndisponibilita },
+    { id: 'persone', area: 'gestione', gruppo: 'persone', t: 'sez_persone', se: () => gestore() || consulente(), vista: vistaPersone },
+    { id: 'archivio', area: 'gestione', gruppo: 'persone', t: 'sez_archivio', se: () => gestore() || consulente(), vista: vistaArchivio },
+    { id: 'note', area: 'gestione', gruppo: 'note', t: 'note_da_approvare', se: () => gestore() || consulente(), vista: m => vistaNoteUfficio(m, 'da_approvare') },
+    { id: 'rimborsi', area: 'gestione', gruppo: 'note', t: 'note_da_rimborsare', se: gestore, vista: m => vistaNoteUfficio(m, 'da_rimborsare') },
+    { id: 'notetutte', area: 'gestione', gruppo: 'note', t: 'note_tutte', se: gestore, vista: m => vistaNoteUfficio(m, 'tutte') },
+    { id: 'commesse', area: 'gestione', gruppo: 'note', t: 'sez_commesse', se: () => gestore() || ha('direzione'), vista: vistaCommesse },
+    { id: 'preferenze', area: 'gestione', gruppo: 'note', t: 'sez_preferenze', se: gestore, vista: vistaPreferenzeSpese },
+    { id: 'presenze', area: 'gestione', gruppo: 'presenze', t: 'sez_presenze', se: () => gestore() || consulente(), vista: vistaPresenze },
+    { id: 'sponsor', area: 'gestione', gruppo: 'sponsor', t: 'sez_fare', se: () => puoSponsor(), vista: vistaSponsor },
+    { id: 'lavoratori', area: 'gestione', gruppo: 'sponsor', t: 'sez_persone', se: () => puoSponsor(), vista: vistaLavoratori },
+    { id: 'licenza', area: 'gestione', gruppo: 'sponsor', t: 'sez_licenza', se: () => puoSponsor(), vista: vistaLicenza },
+    { id: 'obblighi', area: 'gestione', gruppo: 'sponsor', t: 'sez_obblighi', se: () => puoSponsor(), vista: vistaObblighi },
+    { id: 'riepilogo', area: 'gestione', gruppo: 'riepilogo', t: 'sez_riepilogo', se: () => ha('direzione'), vista: vistaRiepilogo },
+    // le voci che non stanno nella barra in basso, solo sul telefono
+    { id: 'menu', area: 'gestione', t: 'fondo_altro', telefono: true, se: () => vociGestione().length > 5, vista: vistaMenu },
   ];
-  const visibili = () => SEZIONI.filter(s => s.se());
-  // si apre sempre su «Oggi»; chi non ce l'ha (solo accesso alla gestione) riparte dall'ultima sezione aperta, che resta
-  // nel browser in tutto e per area
-  const chiaveUltima = area => 'eb-hr-ultima-' + (profilo.persona ? profilo.persona.id : 'x') + (area ? '-' + area : '');
-  const leggiUltima = area => { try { return localStorage.getItem(chiaveUltima(area)); } catch (e) { return null; } };
-  const ricordaUltima = s => {
-    try { localStorage.setItem(chiaveUltima(), s.id); localStorage.setItem(chiaveUltima(s.area), s.id); } catch (e) { /* comodità */ }
-  };
-  function attuale() {
-    const v = visibili();
-    const h = location.hash.slice(1) || (v.some(s => s.id === 'oggi') ? 'oggi' : leggiUltima());
-    return v.find(s => s.id === h) || v[0];
+  // le voci del menu di Gestione, nell'ordine di chi le usa; ognuna apre la sua prima sezione
+  const VOCI = { fare: 'sez_fare', calendario: 'sez_calendario', persone: 'sez_persone', note: 'sez_spese_g', presenze: 'sez_presenze',
+    sponsor: 'sez_sponsor', riepilogo: 'sez_riepilogo' };
+  const sezioniVoce = g => SEZIONI.filter(s => s.gruppo === g && s.se());
+  function vociGestione() {
+    const soloSponsor = puoSponsor() && societaPer('ufficio_personale').every(s => s.sponsor);
+    const ordine = !gestore() ? ['riepilogo', 'fare', 'sponsor', 'presenze', 'calendario', 'persone', 'note']
+      : soloSponsor ? ['fare', 'sponsor', 'persone', 'calendario', 'note', 'presenze', 'riepilogo']
+        : ['fare', 'calendario', 'persone', 'note', 'presenze', 'sponsor', 'riepilogo'];
+    return ordine.map(g => [g, sezioniVoce(g)]).filter(([, s]) => s.length).map(([g, s]) => {
+      const sola = s.length === 1 && s[0].id !== g;   // per la sola direzione, di «Spese» restano le commesse
+      return { id: s[0].id, gruppo: g, icona: sola ? s[0].id : g, nome: T[sola ? s[0].t : VOCI[g]] };
+    });
   }
-  // si passa all'altra area dove la si era lasciata (o alla sua prima sezione)
+  const visibili = () => SEZIONI.filter(s => s.se());
+  // si apre sempre su «Oggi»; chi non ce l'ha (solo accesso alla gestione) sulla prima voce del suo menu
+  const chiaveUltima = area => 'eb-hr-ultima-' + (profilo.persona ? profilo.persona.id : 'x') + '-' + area;
+  const leggiUltima = area => { try { return localStorage.getItem(chiaveUltima(area)); } catch (e) { return null; } };
+  const ricordaUltima = s => { try { localStorage.setItem(chiaveUltima(s.area), s.id); } catch (e) { /* comodità */ } };
+  function attuale() {
+    const v = visibili(), trova = id => v.find(s => s.id === id);
+    return trova(location.hash.slice(1)) || trova('oggi') || trova((vociGestione()[0] || {}).id) || v[0];
+  }
+  // «Gestione» si apre sempre su «Da fare» (o sulla prima voce del menu), «Per me» dove la si era lasciata
   function vaiArea(area) {
     const v = visibili().filter(s => s.area === area);
-    const u = leggiUltima(area);
+    const u = area === 'gestione' ? (vociGestione()[0] || {}).id : leggiUltima(area);
     const s = v.find(x => x.id === u) || v[0];
     if (s) location.hash = s.id;
   }
@@ -383,7 +402,7 @@
     sw.hidden = aree.length < 2;
     sw.setAttribute('aria-label', T.area);
     if (aree.length > 1) {
-      const pendenti = gestore() ? daDecidere + noteDaApprovare + tariffeDaConfermare : 0;
+      const pendenti = quanteCose();
       metti(sw, ['mio', 'gestione'].map(a => {
         const b = el('button', { class: 'area-btn', type: 'button', 'aria-pressed': String(att && att.area === a),
           onclick: () => { if (!att || att.area !== a) vaiArea(a); } }, T['area_' + a]);
@@ -398,22 +417,48 @@
       }));
     } else metti(sw, );
     nav.setAttribute('aria-label', aree.length > 1 && att ? T['area_' + att.area] : T.sezioni);
-    for (const s of visibili().filter(x => !x.telefono && (!att || aree.length < 2 || x.area === att.area))) {
-      const b = el('button', { class: 'scheda-btn', type: 'button', 'aria-current': s === att ? 'page' : null,
-        onclick: () => { location.hash = s.id; } }, T[s.t]);
-      if (s.id === 'richieste' && daDecidere > 0 && gestore()) b.append(el('span', { class: 'conta' }, daDecidere));
-      if (s.id === 'note' && noteDaApprovare + tariffeDaConfermare > 0 && gestore()) {
-        b.append(el('span', { class: 'conta' }, noteDaApprovare + tariffeDaConfermare));
-      }
-      if (s.id === 'spese' && noteDaConsegnare > 0) b.append(el('span', { class: 'conta', title: T.da_consegnare_titolo }, noteDaConsegnare));
-      if (s.id === 'ore' && oreDaConfermare > 0) b.append(el('span', { class: 'conta', title: T.reg_mancano(oreDaConfermare) }, oreDaConfermare));
+    const gest = !!att && att.area === 'gestione';
+    const voci = gest ? vociGestione().map(v => ({ id: v.id, nome: v.nome, qui: v.gruppo === att.gruppo, conta: v.gruppo === 'fare' ? quanteCose() : 0,
+      dice: T.da_decidere_n(quanteCose()) }))
+      : visibili().filter(s => s.area === 'mio' && !s.telefono).map(s => ({ id: s.id, nome: T[s.t], qui: s === att,
+        conta: s.id === 'spese' ? noteDaConsegnare : s.id === 'ore' ? oreDaConfermare : 0,
+        dice: s.id === 'spese' ? T.da_consegnare_titolo : T.reg_mancano(oreDaConfermare) }));
+    for (const v of voci) {
+      const b = el('button', { class: 'scheda-btn', type: 'button', 'aria-current': v.qui ? 'page' : null,
+        onclick: () => { location.hash = v.id; } }, v.nome);
+      if (v.conta > 0) b.append(el('span', { class: 'conta', title: v.dice }, v.conta));
       nav.append(b);
     }
-    // sul telefono le schede della gestione scorrono di lato: quella aperta resta in vista
+    // su uno schermo stretto le voci scorrono di lato: quella aperta resta in vista
     const qui = nav.querySelector('[aria-current]');
     if (qui && nav.scrollWidth > nav.clientWidth) nav.scrollLeft = qui.offsetLeft - nav.offsetLeft - (nav.clientWidth - qui.offsetWidth) / 2;
     disegnaFondo(att);
     disegnaPillola();
+  }
+
+  // le schede della voce di menu aperta (per esempio Calendario | Assenze | Indisponibilità): il titolo è quello della
+  // voce, la spiegazione della sezione resta sotto le schede
+  function schedeVoce(main, s) {
+    const altre = s.gruppo ? sezioniVoce(s.gruppo) : [];
+    if (altre.length < 2) return;
+    let testa = main.querySelector('.sezione-testa');
+    if (!testa) { testa = el('div', { class: 'sezione-testa' }, el('h1', {})); main.prepend(testa); }
+    const h1 = testa.querySelector('h1');
+    if (h1) h1.textContent = T[VOCI[s.gruppo]];
+    const conta = { note: cose ? cose.voci.filter(v => ['nota', 'tariffa'].includes(v.tipo)).length : 0,
+      richieste: cose ? cose.voci.filter(v => ['richiesta', 'rinuncia', 'straordinario', 'certificato'].includes(v.tipo)).length : 0 };
+    const barra = el('nav', { class: 'ditte sotto-voci', 'aria-label': T[VOCI[s.gruppo]] }, altre.map(x => el('button', { type: 'button',
+      'aria-current': x === s ? 'page' : null, onclick: () => { if (x !== s) location.hash = x.id; } }, T[x.t],
+      conta[x.id] ? el('span', { class: 'conta' }, conta[x.id]) : null)));
+    const vecchia = main.querySelector('.sotto-voci');
+    if (vecchia) vecchia.replaceWith(barra);
+    else {
+      testa.after(barra);
+      const sp = testa.querySelector('.spiega');
+      if (sp) barra.after(sp);
+    }
+    const qui = barra.querySelector('[aria-current]');
+    if (qui && barra.scrollWidth > barra.clientWidth) barra.scrollLeft = qui.offsetLeft - barra.offsetLeft - (barra.clientWidth - qui.offsetWidth) / 2;
   }
 
   // silenzioso: l'aggiornamento automatico, senza «Carico…» e restando allo stesso punto della pagina
@@ -425,10 +470,11 @@
     disegnaTestata();
     const main = $('app');
     const y = window.scrollY;
-    if (!silenzioso) metti(main, el('p', { class: 'carica' }, T.carico));
+    if (!silenzioso) { metti(main, el('p', { class: 'carica' }, T.carico)); if (s) schedeVoce(main, s); }
     if (!s) { metti(main, el('p', { class: 'vuoto' }, T.motivo_non_autorizzato)); return; }
     try {
       await s.vista(main);
+      if (attuale() === s) schedeVoce(main, s);
       if (silenzioso) window.scrollTo(0, y);
       else if (alModulo === s.id) { const m = main.querySelector('form.card'); if (m) m.scrollIntoView({ block: 'start' }); }
       alModulo = null;
@@ -453,7 +499,8 @@
   // Mai sotto le mani: con un pannello aperto o un'azione in corso si aspetta; se si è già scritto
   // qualcosa nella pagina compare la striscia «Aggiorna ora» e decide la persona.
   let segnoVisto = null, toccata = false, novita = false, nuovaVersione = false, lavori = 0;
-  const sottoMano = () => !!document.querySelector('.velo') || inCorso > 0 || lavori > 0;
+  const sottoMano = () => !!document.querySelector('.velo') || inCorso > 0 || lavori > 0
+    || !!(document.activeElement && document.activeElement.classList.contains('cerca'));   // sta cercando una persona
   // scrivere o scegliere qualcosa nella pagina (non nei pannelli): i filtri no, il loro valore resta
   ['input', 'change', 'drop'].forEach(t => document.addEventListener(t, e => {
     const x = e.target;
@@ -520,15 +567,11 @@
     if (puoNoteSpese()) {
       try { noteDaConsegnare = (await rpc('note_da_consegnare')).filter(x => x.scadenza).length; } catch (e) { noteDaConsegnare = 0; }
     }
-    if (!gestore()) return;
-    try { tariffeDaConfermare = (await rpc('veicoli_da_confermare')).length; } catch (e) { tariffeDaConfermare = 0; }
-    try {
-      const r = await rpc('richieste_elenco', { solo_stato: 'richiesta' });
-      daDecidere = r.filter(x => x.puoi_decidere || x.puoi_decidere_rinuncia).length;
-    } catch (e) { daDecidere = 0; }
-    try { daDecidere += (await rpc('straordinari_elenco', { solo_stato: 'richiesta' })).filter(x => x.puoi_decidere).length; }
-    catch (e) { /* resta il conto delle assenze */ }
-    try { noteDaApprovare = (await rpc('note_elenco', { solo: 'da_approvare' })).length; } catch (e) { noteDaApprovare = 0; }
+    // le cose da fare della gestione arrivano dopo: la pagina non aspetta
+    if (gestore() || puoSponsor()) {
+      leggiCose(true).then(() => { disegnaTestata(); const s = attuale(); if (s && !$('app').querySelector('.carica')) schedeVoce($('app'), s); })
+        .catch(() => { /* resta il conto di prima */ });
+    }
   }
 
   // ======================================================= le mie assenze
@@ -1244,8 +1287,13 @@
     oggi: 'M4 11l8-7 8 7v9H4z M10 20v-6h4v6', colleghi: 'M4 6h16v14H4z M4 10h16 M8 3v4 M16 3v4',
     assenze: 'M12 4v2 M12 18v2 M4 12h2 M18 12h2 M6.5 6.5l1.4 1.4 M16.1 16.1l1.4 1.4 M6.5 17.5l1.4-1.4 M16.1 7.9l1.4-1.4 M12 8.5a3.5 3.5 0 1 0 0 7a3.5 3.5 0 1 0 0-7',
     spese: 'M6 3h12v18l-3-2-3 2-3-2-3 2z M9 8h6 M9 12h6', altro: 'M4 7h16 M4 12h16 M4 17h16',
-    trasferte: 'M4 8h16v11H4z M9 8V5h6v3 M4 13h16', documenti: 'M7 3h7l4 4v14H7z M14 3v4h4 M10 12h5 M10 16h5' };
-  TRATTI.disponibilita = TRATTI.assenze;
+    trasferte: 'M4 8h16v11H4z M9 8V5h6v3 M4 13h16', documenti: 'M7 3h7l4 4v14H7z M14 3v4h4 M10 12h5 M10 16h5',
+    // Gestione
+    fare: 'M4 6l2 2 3-4 M4 13l2 2 3-4 M4 20l2 2 3-4 M12 6h8 M12 13h8 M12 20h8',
+    persone: 'M9 11a3.5 3.5 0 1 0 0-7a3.5 3.5 0 1 0 0 7 M3 20c0-4 3-6 6-6s6 2 6 6 M16 5a3 3 0 0 1 0 6 M17 14c2.5.5 4 2.5 4 6',
+    presenze: 'M6 3h9l4 4v14H6z M9 12h7 M9 16h7 M9 8h3', sponsor: 'M12 3l8 3v6c0 5-3.5 8-8 9c-4.5-1-8-4-8-9V6z M9 12l2 2 4-4',
+    riepilogo: 'M4 20V10 M10 20V4 M16 20v-7 M21 20H3' };
+  Object.assign(TRATTI, { disponibilita: TRATTI.assenze, calendario: TRATTI.colleghi, note: TRATTI.spese, commesse: TRATTI.trasferte });
   function iconaTratto(n) {
     const NS = 'http://www.w3.org/2000/svg', s = document.createElementNS(NS, 'svg'), p = document.createElementNS(NS, 'path');
     s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('class', 'icona-tratto'); s.setAttribute('aria-hidden', 'true');
@@ -1535,22 +1583,42 @@
       : s === 'in_pausa' ? b('ripresa', T.og_pil_ripresa, true) : b('entrata', vuota ? T.og_pil_entrata : T.og_pil_ripresa, vuota));
   }
 
-  // ---- la barra in basso del telefono: quattro sezioni e «Altro» con il resto (solo nell'area «Per me»)
+  // ---- la barra in basso del telefono. «Per me»: quattro sezioni e «Altro» con il resto; «Gestione»: le voci del menu,
+  // e se sono più di cinque le prime quattro e «Altro»
   const IN_FONDO = () => (collaboratore() ? ['oggi', 'colleghi', 'disponibilita', 'trasferte'] : ['oggi', 'colleghi', 'assenze', 'spese']);
   function disegnaFondo(att) {
-    const barra = $('fondo'), si = !!att && att.area === 'mio' && visibili().some(s => s.id === 'oggi');
+    const barra = $('fondo');
+    let voci = [];
+    if (att && att.area === 'mio' && visibili().some(s => s.id === 'oggi')) {
+      const conta = { spese: noteDaConsegnare, altro: oreDaConfermare }, qui = IN_FONDO().includes(att.id) ? att.id : 'altro';
+      voci = [...IN_FONDO().filter(id => visibili().some(s => s.id === id)), 'altro']
+        .map(id => ({ id, icona: id, nome: T['fondo_' + id], conta: conta[id] || 0, qui: id === qui }));
+    } else if (att && att.area === 'gestione') {
+      const tutte = vociGestione(), prime = tutte.length > 5 ? tutte.slice(0, 4) : tutte;
+      voci = prime.map(v => ({ id: v.id, icona: v.icona, nome: v.nome, conta: v.gruppo === 'fare' ? quanteCose() : 0, qui: v.gruppo === att.gruppo }));
+      if (tutte.length > 5) voci.push({ id: 'menu', icona: 'altro', nome: T.fondo_altro, conta: 0, qui: !voci.some(v => v.qui) });
+      if (voci.length < 2) voci = [];
+    }
+    const si = voci.length > 0;
     barra.hidden = !si;
     document.body.classList.toggle('con-fondo', si);
+    // «Esci» sta in «Altro»: dove «Altro» non c'è resta in testata
+    document.body.classList.toggle('con-altro', voci.some(v => v.icona === 'altro'));
     if (!si) { metti(barra); return; }
     barra.setAttribute('aria-label', T.sezioni);
-    const voci = IN_FONDO().filter(id => visibili().some(s => s.id === id));
-    const corrente = voci.includes(att.id) ? att.id : 'altro';
-    const conta = { spese: noteDaConsegnare, altro: oreDaConfermare };
-    metti(barra, [...voci, 'altro'].map(id => el('button', { type: 'button', 'aria-current': id === corrente ? 'page' : null,
-      onclick: () => { if (location.hash === '#' + id) window.scrollTo(0, 0); else location.hash = id; } },
-      el('span', { class: 'fondo-icona' }, iconaTratto(id), id === 'oggi' ? el('i', { class: 'semaforo s-niente', 'aria-hidden': 'true' }) : null,
-        conta[id] > 0 ? el('span', { class: 'conta' }, conta[id]) : null),
-      T['fondo_' + id])));
+    metti(barra, voci.map(v => el('button', { type: 'button', 'aria-current': v.qui ? 'page' : null,
+      onclick: () => { if (location.hash === '#' + v.id) window.scrollTo(0, 0); else location.hash = v.id; } },
+      el('span', { class: 'fondo-icona' }, iconaTratto(v.icona), v.id === 'oggi' ? el('i', { class: 'semaforo s-niente', 'aria-hidden': 'true' }) : null,
+        v.conta > 0 ? el('span', { class: 'conta' }, v.conta) : null),
+      v.nome)));
+  }
+  // «Altro» di Gestione, sul telefono: le voci di menu che non stanno nella barra
+  async function vistaMenu(main) {
+    const voce = (testo, fai) => el('li', {}, el('button', { type: 'button', onclick: fai }, testo));
+    metti(main, el('div', { class: 'sezione-testa' }, el('h1', {}, T.fondo_altro)),
+      el('ul', { class: 'card og-altro' }, vociGestione().slice(4).map(v => voce(v.nome, () => { location.hash = v.id; }))),
+      el('ul', { class: 'card og-altro' }, visibili().some(s => s.area === 'mio') ? voce(T.torna_mie, () => vaiArea('mio')) : null,
+        voce(L === 'it' ? 'English' : 'Italiano', () => $('lingua').click()), voce(T.esci, () => A.esci())));
   }
   // «Altro»: le sezioni che non stanno nella barra, l'icona sul telefono, la lingua e l'uscita
   async function vistaAltro(main) {
@@ -1814,8 +1882,7 @@
 
   // Gestione → Presenze: chi timbra nella società e il conto del mese; si apre il mese di una persona
   let timbAperto = null;   // { soc, pid, giorno }
-  async function pannelloTimbrature() {
-    const elenco = await rpc('timbrature_elenco', { soc: socPresenze, mese: mesePresenze });
+  async function pannelloTimbrature(elenco) {
     if (!elenco.length) return null;
     const sotto = el('div', {});
     const apri = async (p, giorno) => {
@@ -1845,13 +1912,296 @@
         el('td', { class: 'azioni' }, el('button', { class: 'btn piccolo', type: 'button', onclick: () => apri(p) }, T.reg_apri)));
     });
     const out = [el('div', { class: 'card' }, el('h2', {}, T.timb_presenze_titolo), el('p', { class: 'spiega' }, T.timb_presenze_spiega),
-      tabella([T.persona, { t: T.timb_col_giorni, c: 'num' }, { t: T.reg_lavorate, c: 'num' }, { t: T.timb_tot_straordinari, c: 'num' },
+      tabellaSchede([T.persona, { t: T.timb_col_giorni, c: 'num' }, { t: T.reg_lavorate, c: 'num' }, { t: T.timb_tot_straordinari, c: 'num' },
         { t: T.timb_tot_non_aut, c: 'num' }, { t: T.timb_tot_recuperare, c: 'num' }, { t: T.timb_tot_mancanti, c: 'num' }, ''], righe)), sotto];
     if (timbAperto && timbAperto.soc === socPresenze) {
       const p = elenco.find(x => x.persona_id === timbAperto.pid);
       if (p) await apri(p, timbAperto.giorno); else timbAperto = null;
     }
     return out;
+  }
+
+  // ============================================================ «Da fare» (Gestione, 26/12/2026)
+  // La prima pagina dell'ufficio personale e di chi segue lo sponsor, dal modello mockup-gestione.html scelto da Franco:
+  // richieste, note spese, certificati, giornate senza la fine, ore in più, contratti che finiscono e Home Office in un
+  // elenco solo, ognuna con il suo pulsante. I numeri nel menu e nelle schede sono questi stessi.
+  const giorniA = iso => Math.round((Date.parse(iso + 'T00:00:00Z') - Date.parse(oggi() + 'T00:00:00Z')) / 864e5);
+  const elencoNomi = l => new Intl.ListFormat(loc(), { type: 'conjunction' }).format(l);
+  const nomeBreve = id => nomeSocieta(id).replace(/\s*\(.*\)$/, '');
+  const etichettaDitta = id => (id ? ['\u2002', el('span', { class: 'ditta' }, nomeBreve(id))] : null);
+  // un giorno e un periodo a parole: «da lunedì 11 a giovedì 14 gennaio»; l'anno solo se è lontano
+  const giornoParole = iso => giornoLungo(iso, true)
+    + (iso.slice(0, 4) !== oggi().slice(0, 4) && Math.abs(giorniA(iso)) > 150 ? ' ' + iso.slice(0, 4) : '');
+  const aParole = (dal, al) => (!al || dal === al ? giornoParole(dal)
+    : T.da_a(dal.slice(0, 7) === al.slice(0, 7) ? giornoLungo(dal) : giornoLungo(dal, true), giornoParole(al)));
+  // le aziende da scegliere con un tocco: solo se sono più di una; conTutte: anche «Tutte»
+  function ditte(lista, valore, cambia, conTutte) {
+    if (lista.length < 2) return null;
+    return el('div', { class: 'ditte', role: 'group', 'aria-label': T.societa },
+      (conTutte ? [['', T.tutte_aziende_breve]] : []).concat(lista.map(s => [s.id, nomeBreve(s.id)])).map(([id, nome]) =>
+        el('button', { type: 'button', 'aria-pressed': String(id === (valore || '')), onclick: () => cambia(id) }, nome)));
+  }
+
+  let cose = null, coseInVolo = null;
+  const quanteCose = () => (cose ? cose.voci.length : 0);
+  // una lettura per volta; nuove: dopo una decisione, quella già partita non basta
+  function leggiCose(nuove) {
+    if (coseInVolo && !nuove) return coseInVolo;
+    const prima = coseInVolo;
+    const questa = (prima ? prima.catch(() => null) : Promise.resolve()).then(raccogliCose).then(c => { cose = c; return c; })
+      .finally(() => { if (coseInVolo === questa) coseInVolo = null; });
+    coseInVolo = questa;
+    return questa;
+  }
+  async function raccogliCose() {
+    const uff = gestore(), spo = puoSponsor();
+    let mancano = 0;
+    const chiedi = (si, nome, args, vuoto) => (si ? rpc(nome, args).catch(() => { mancano++; return vuoto; }) : vuoto);
+    const [richieste, straord, cert, note, tariffe, timb, persone, uk, scad, licenze] = await Promise.all([
+      chiedi(uff, 'richieste_elenco', { solo_stato: 'richiesta' }, []),
+      chiedi(uff, 'straordinari_elenco', { solo_stato: 'richiesta' }, []),
+      chiedi(uff, 'certificati_elenco', { tutti: true }, []),
+      chiedi(uff, 'note_elenco', { solo: 'da_approvare' }, []),
+      chiedi(uff, 'veicoli_da_confermare', null, []),
+      chiedi(uff, 'timbrature_da_fare', null, { fini: [], settimane: [] }),
+      chiedi(uff, 'persone_elenco', null, []),
+      chiedi(spo, 'ukvi_elenco', null, { da_fare: [], persone: [], societa: [] }),
+      chiedi(spo, 'sponsor_scadenze', null, []),
+      chiedi(spo, 'licenza_elenco', null, [])]);
+    const chi = {};
+    for (const p of persone) chi[p.id] = p;
+    const nome = (pid, altrimenti) => (chi[pid] ? `${chi[pid].nome} ${chi[pid].cognome}` : altrimenti || '');
+    const voci = [], scadenze = [];
+    const metti1 = (tipo, gruppo, soc, pid, nomePersona, ordine, altro) =>
+      voci.push(Object.assign({ tipo, gruppo, soc, pid, nome: nome(pid, nomePersona), ordine }, altro));
+    for (const q of richieste) {
+      if (q.puoi_decidere) metti1('richiesta', 'approvare', q.societa, q.persona_id, q.persona, '1' + q.dal, { q });
+      else if (q.puoi_decidere_rinuncia) metti1('rinuncia', 'approvare', q.societa, q.persona_id, q.persona, '1' + q.dal, { q });
+    }
+    for (const s of straord) if (s.puoi_decidere) metti1('straordinario', 'approvare', s.societa, s.persona_id, s.persona, '2' + s.giorno, { s });
+    for (const n of note) metti1('nota', 'approvare', n.societa, n.persona_id, n.persona, '3' + (n.inviata_il || ''), { n });
+    for (const v of tariffe) {   // la tariffa porta solo «Cognome Nome»
+      const p = persone.find(x => x.societa === v.societa && `${x.cognome} ${x.nome}` === v.persona);
+      metti1('tariffa', 'approvare', v.societa, p ? p.id : null, v.persona, '4' + v.persona, { v });
+    }
+    for (const c of cert) if (c.stato === 'da_confermare') metti1('certificato', 'controllare', c.societa, c.persona_id, c.persona, '1' + c.caricato_il, { c });
+    for (const x of timb.fini) metti1('fine', 'controllare', x.societa, x.persona_id, x.persona, '2' + x.giorno, { x });
+    for (const x of timb.settimane) metti1('settimana', 'controllare', x.societa, x.persona_id, x.persona, '3' + x.lunedi, { x });
+    // i contratti a termine: gli ultimi 60 giorni; chi ha già la data di fine del rapporto è deciso
+    for (const p of persone) {
+      if (!p.gestisci || !p.attivo || !p.dipendente || p.data_cessazione || p.tipo_contratto !== 'determinato' || !p.scadenza_contratto) continue;
+      const g = giorniA(p.scadenza_contratto);
+      if (g <= 30) metti1('contratto', g <= 14 ? 'urgenti' : 'controllare', p.societa, p.id, null, (g <= 14 ? '' : '4') + p.scadenza_contratto, { p, giorni: g });
+      else if (g <= 60) scadenze.push({ quando: p.scadenza_contratto, testo: T.fare_scad_contratto(nome(p.id)), soc: p.societa, pid: p.id, scheda: 'dati' });
+    }
+    for (const u of uk.da_fare) {
+      const soc = u.societa || (chi[u.persona_id] || {}).societa || (uk.societa || [])[0] || null;   // per una persona non c'è
+      metti1('ukvi', u.livello === 'giallo' ? 'controllare' : 'urgenti', soc, u.persona_id, u.persona || laSocieta(soc),
+        (u.livello === 'giallo' ? '5' : '') + u.scade_il, { u });
+    }
+    const socDi = {};
+    for (const s of scad) {
+      const soc = (chi[s.persona_id] || {}).societa || (uk.societa || [])[0] || null;
+      socDi[s.persona_id] = soc;
+      if (['scaduto', 'rosso'].includes(s.livello)) metti1('sponsor', 'urgenti', soc, s.persona_id, s.persona, s.data, { s });
+      else scadenze.push({ quando: s.data, testo: T.fare_scad_sponsor(T['scad_breve_' + s.tipo] || s.tipo, s.persona), soc, pid: s.persona_id, scheda: 'sponsor' });
+    }
+    for (const x of licenze) for (const a of x.avvisi) if (a.livello === 'rosso') metti1('licenza', 'urgenti', x.societa, null, nomeBreve(x.societa), '0', { a });
+    voci.sort((a, b) => a.ordine.localeCompare(b.ordine));
+    scadenze.sort((a, b) => a.quando.localeCompare(b.quando));
+    return { voci, scadenze, uk, persone: chi, mancano };
+  }
+
+  // una decisione presa dall'elenco: i pulsanti si spengono, poi l'avviso (con «Annulla» dove si può tornare
+  // indietro) e l'elenco aggiornato
+  async function decidiVoce(riga, azione, testo, disfa, dopo) {
+    const comandi = riga.querySelectorAll('button, input');
+    comandi.forEach(x => { x.disabled = true; });
+    lavori++;
+    let r;
+    try { r = await azione(); } catch (e) { comandi.forEach(x => { x.disabled = false; }); errore(e); return; } finally { lavori--; }
+    avviso(testo, false, disfa ? { testo: T.og_annulla, fai: async () => {
+      try { await disfa(r); avviso(T.og_annullato); } catch (e) { errore(e); }
+      dopo();
+    } } : null);
+    dopo();
+  }
+  // il lavoratore nella pagina Sponsor: la sua scheda se si può aprire, altrimenti il solo pannello dello sponsor
+  const apriLavoratore = pid => { const p = cose && cose.persone[pid]; if (p) apriScheda(p, 'sponsor'); else apriSponsor(pid); };
+  function apriComunicazione(u, dopo) {
+    const titolo = T.ukvi_registra;
+    const corpo = el('div', { class: 'card' });
+    metti(corpo, el('p', {}, el('strong', {}, `${nomeMotivo(u.motivo)}${u.persona ? ': ' + u.persona : ''}`)),
+      moduloUkvi(u, { persone: cose.uk.persone || [], societa: cose.uk.societa || [], annulla: chiudiPannello,
+        dopo: () => { chiudiPannello(); dopo(); } }));
+    apriVelo(el('div', { class: 'pannello', role: 'dialog', 'aria-modal': 'true', 'aria-label': titolo },
+      el('div', { class: 'pannello-testa' }, el('h2', {}, titolo),
+        el('button', { class: 'btn piccolo', type: 'button', onclick: chiudiPannello }, T.chiudi)), corpo));
+  }
+
+  // chi altro manca negli stessi giorni, nella stessa società: una riga sotto la richiesta
+  function altriAssenti(q, cal) {
+    if (!cal) return [];
+    const nomi = {};
+    for (const p of cal.persone) if (p.societa === q.societa && p.id !== q.persona_id) nomi[p.id] = `${p.nome} ${p.cognome}`;
+    const di = stato1 => [...new Set(cal.assenze.filter(a => nomi[a.persona_id] && a.stato === stato1 && a.dal <= q.al && a.al >= q.dal).map(a => nomi[a.persona_id]))];
+    const via = di('approvata'), chieste = di('richiesta').filter(n => !via.includes(n));
+    return [via.length ? el('small', { class: 'att' }, T.fare_manca_anche(elencoNomi(via), via.length)) : null,
+      chieste.length ? el('small', {}, T.fare_chiede_anche(elencoNomi(chieste), chieste.length)) : null];
+  }
+
+  // una riga dell'elenco. o: ditta (il nome della società accanto alla persona), cal (il calendario per «manca anche»),
+  // dopo (cosa ridisegnare)
+  function voceCosa(v, o) {
+    const dopo = o.dopo || (() => mostraSezione({ silenzioso: true }));
+    const riga = el('div', { class: 'og-voce cosa-riga' });
+    const comune = (titolo, righe, bottoni) => {
+      metti(riga, el('div', { class: 'cosa-testo' }, el('p', {}, titolo, o.ditta ? etichettaDitta(v.soc) : null),
+        righe.map(r => (r == null || r instanceof Node ? r : el('small', {}, r)))),
+      el('div', { class: 'cosa-azioni' }, bottoni));
+      return riga;
+    };
+    const b = (testo, fai, classe) => el('button', { class: 'btn' + (classe ? ' ' + classe : ''), type: 'button',
+      'aria-label': `${testo}: ${v.nome}`, onclick: fai }, testo);
+    // un campo in fondo alla riga (motivo del rifiuto, ora della fine); un secondo tocco lo chiude
+    const sotto = (...figli) => {
+      const c = riga.querySelector('.cosa-sotto');
+      if (c) { c.remove(); return; }
+      const f = el('form', { class: 'cosa-sotto', onsubmit: e => e.preventDefault() }, figli);
+      riga.append(f);
+      toccata = true;   // con un campo aperto l'aggiornamento automatico chiede prima
+      const i = f.querySelector('input'); if (i) i.focus();
+    };
+    const conMotivo = (etichetta, aiuto, serve, fai) => () => {
+      const m = el('input', { type: 'text', maxlength: '300', placeholder: aiuto, 'aria-label': aiuto });
+      sotto(m, el('button', { class: 'btn neg', type: 'submit', onclick: () => {
+        if (serve && !m.value.trim()) { avviso(T.err_motivo_mancante, true); m.focus(); return; }
+        fai(m.value.trim() || null);
+      } }, etichetta));
+    };
+    switch (v.tipo) {
+      case 'richiesta': {
+        const q = v.q, resta = q.disponibile != null ? Number(q.disponibile) - Number(q.durata) : null;
+        const decidiQ = (esito, motivo) => decidiVoce(riga, () => rpc('decidi_richiesta', { rid: q.id, esito, motivo: motivo || null }),
+          (esito === 'approvata' ? T.fare_approvata : T.fare_rifiutata)(v.nome), () => rpc('richiesta_riapri', { rid: q.id }), dopo);
+        return comune(v.nome, [q.mia ? maiuscola(T.richiesta_tua) : null,
+          el('span', { class: 'cosa-cosa' }, `${nomeTipo(q.tipo_id, q.tipo)}, ${aParole(q.dal, q.al)}`),
+          [q.mezza_giornata ? T.mezza.toLowerCase() : quantita(q.durata, q.unita),
+            resta == null || resta < 0 ? null : T.fare_restano(quantita(resta, q.unita), resta === 1)].filter(Boolean).join('. '),
+          resta != null && resta < 0 ? el('small', { class: 'att' }, T.fare_supera(quantita(-resta, q.unita))) : null,
+          q.nota ? `«${q.nota}»` : null, ...altriAssenti(q, v.cal || o.cal)],
+        [b(T.approva, () => decidiQ('approvata'), 'si'), b(T.rifiuta, conMotivo(T.rifiuta, T.motivo_rifiuto, false, m => decidiQ('rifiutata', m)))]);
+      }
+      case 'rinuncia': {
+        const q = v.q, accetta = (si, motivo) => decidiVoce(riga, () => rpc('decidi_rinuncia', { rid: q.id, accetta: si, motivo: motivo || null }),
+          si ? T.rinuncia_accettata : T.rinuncia_rifiutata, null, dopo);
+        return comune(v.nome, [el('span', { class: 'cosa-cosa' }, T.fare_rinuncia(nomeTipo(q.tipo_id, q.tipo).toLowerCase(), aParole(q.dal, q.al))),
+          q.contatore ? T.fare_tornano(quantita(q.durata, q.unita), Number(q.durata)) : null, q.rinuncia_motivo ? `«${q.rinuncia_motivo}»` : null],
+        [b(T.accetta, () => accetta(true), 'si'), b(T.rifiuta, conMotivo(T.rifiuta_rinuncia, T.motivo_obbligatorio, true, m => accetta(false, m)))]);
+      }
+      case 'straordinario': {
+        const s = v.s, dec = approva => decidiVoce(riga, () => rpc('straordinario_decidi', { sid: s.id, approva, nota: null }),
+          T.decisa(T['stato_' + (approva ? 'approvata' : 'rifiutata')]), null, dopo);
+        return comune(v.nome, [el('span', { class: 'cosa-cosa' }, T.fare_straordinario(hm(s.ore), aParole(s.giorno))), s.nota ? `«${s.nota}»` : null],
+          [b(T.approva, () => dec(true), 'si'), b(T.rifiuta, () => dec(false))]);
+      }
+      case 'nota': {
+        const n = v.n;
+        return comune(T.fare_nota(v.nome, soldi(n.totale, n.valuta)), [n.titolo || null,
+          [T.n_spese(Number(n.n_spese)), Number(n.avvisi) ? T.fare_da_guardare(Number(n.avvisi)) : null].filter(Boolean).join(', ')],
+        b(T.apri, () => apriNota(n.id)));
+      }
+      case 'tariffa':
+        riga.append(el('div', { class: 'cosa-testo' }, el('p', {}, T.fare_tariffa(v.nome), o.ditta ? etichettaDitta(v.soc) : null),
+          confermaTariffa(Object.assign({}, v.v, { persona: null }), async () => dopo())));
+        return riga;
+      case 'certificato': {
+        const c = v.c, l = c.letto || {}, dal = c.dal || l.dal, al = c.al || l.al || dal;
+        return comune(T.fare_certificato(v.nome), [dal ? T.fare_cert_date(aParole(dal, al)) : T.fare_cert_vuoto],
+          b(T.cert_completa, () => completaCertificato(c, true)));
+      }
+      case 'fine': {
+        const x = v.x, ora = el('input', { type: 'time', required: true, 'aria-label': T.og_fine_ora });
+        const salva = () => { if (!ora.value) { ora.focus(); return; }
+          decidiVoce(riga, () => rpc('timbratura_aggiungi', { pid: v.pid, giorno: x.giorno, ora: ora.value, azione: 'uscita', nota: null }), T.timb_aggiunta, null, dopo); };
+        return comune(T.fare_manca_fine(v.nome, aParole(x.giorno)), [T.fare_manca_fine_nota(oraDi(x.entrata, fusoDi(v.soc)))],
+          b(T.fare_scrivila, () => sotto(el('label', { class: 'campo' }, T.og_fine_ora, ora), el('button', { class: 'btn primary', type: 'submit', onclick: salva }, T.salva_btn))));
+      }
+      case 'settimana': {
+        const x = v.x, scorsa = x.lunedi === piuGiorni(lunediDi(oggi()), -7);
+        const dec = esito => () => decidiVoce(riga, () => rpc('settimana_ore_decidi', { pid: v.pid, settimana: x.lunedi, esito }),
+          esito === 'conferma' ? T.fare_ore_ok(v.nome) : T.fare_ore_lasciate(v.nome),
+          async r => { if (esito === 'lascia') await rpc('settimana_ore_decidi', { pid: v.pid, settimana: x.lunedi, esito: 'riapri' });
+            else for (const sid of r.straordinari) await rpc('straordinario_annulla', { sid }); }, dopo);
+        return comune(T.fare_ore(v.nome, hm(x.ore), scorsa ? null : aParole(x.lunedi, x.domenica)), [T.fare_ore_nota],
+          [b(T.conferma_btn, dec('conferma')), b(T.fare_lascia, dec('lascia'))]);
+      }
+      case 'contratto':
+        return comune((v.giorni < 0 ? T.fare_contratto_finito : T.fare_contratto)(v.nome, giornoParole(v.p.scadenza_contratto)),
+          [el('small', { class: v.gruppo === 'urgenti' ? 'urg' : null }, v.giorni < 0 ? T.fare_contratto_scaduto : `${maiuscola(T.sp_giorni(v.giorni))}. ${T.fare_contratto_nota}`)],
+          b(T.apri_scheda, () => apriScheda(v.p, 'dati')));
+      case 'ukvi': {
+        const u = v.u;
+        return comune(T.fare_ukvi(nomeMotivo(u.motivo).toLowerCase(), v.nome), [infoUkvi(u),
+          el('small', { class: v.gruppo === 'urgenti' ? 'urg' : null }, T.fare_entro(giornoParole(u.scade_il), T.sp_giorni(u.giorni)))],
+        [b(T.registra_btn, () => apriComunicazione(u, dopo)), u.persona_id && !o.scheda ? b(T.apri_scheda, () => apriLavoratore(u.persona_id)) : null]);
+      }
+      case 'sponsor': {
+        const s = v.s;
+        return comune(T.fare_sponsor(T['scad_' + s.tipo] || s.tipo, v.nome), [el('small', { class: 'urg' }, `${maiuscola(giornoParole(s.data))}, ${T.sp_giorni(s.giorni)}`)],
+          o.scheda ? null : b(T.apri_scheda, () => apriLavoratore(s.persona_id)));
+      }
+      case 'licenza':
+        return comune(T.fare_licenza, [testoAvvisoLic(v.a)], b(T.apri, () => { location.hash = 'licenza'; }));
+    }
+    return riga;
+  }
+  const gruppoCose = (g, lista, o) => (lista.length ? el('section', { class: 'card cose' + (g === 'urgenti' ? ' urgenti' : '') },
+    el('h3', {}, T['fare_' + g], ' ', el('span', { class: 'quanti' }, lista.length)), lista.map(v => voceCosa(v, o))) : null);
+  const cardScadenze = lista => (lista.length ? el('section', { class: 'card elenco-voci' }, el('h3', {}, T.fare_scadenze),
+    lista.map(s => el('button', { class: 'voce-lista', type: 'button', onclick: () => {
+      const p = cose.persone[s.pid]; if (p && s.scheda !== 'sponsor') apriScheda(p, s.scheda); else apriLavoratore(s.pid); } },
+      el('span', {}, s.testo), el('span', { class: 'quando' }, data(s.quando))))) : null);
+
+  // chi oggi non c'è o è in trasferta, per chi gestisce: con il tipo di assenza
+  function cardOggiUfficio(cal, soc) {
+    const o = oggi(), nome = {};
+    for (const p of cal.persone) if (!soc || p.societa === soc) nome[p.id] = `${p.nome} ${p.cognome}`;
+    const adesso = x => nome[x.persona_id] && x.dal <= o && x.al >= o;
+    const fino = x => (x.al > o ? T.og_fino(giornoBreve(x.al)) : '');
+    const righe = [...cal.assenze.filter(a => adesso(a) && a.stato === 'approvata').map(a => ['assente', nome[a.persona_id],
+      (a.indisponibile ? T.cal_nondisp : nomeTipo(a.tipo_id, a.tipo)) + (a.mezza_giornata ? ` (${T.mezza.toLowerCase()})` : a.ore != null ? ` (${quantita(a.ore, 'ore')})` : '') + fino(a)]),
+    ...(cal.trasferte || []).filter(adesso).map(t => ['trasferta', nome[t.persona_id], T.og_team_trasferta(t.luogo) + fino(t)])];
+    return el('section', { class: 'card og-team' }, el('h3', {}, T.og_oggi),
+      righe.length ? el('ul', {}, righe.map(([tipo, chi, cosa]) => el('li', {}, el('i', { class: tipo, 'aria-hidden': 'true' }),
+        el('span', {}, chi), el('span', {}, cosa)))) : el('p', { class: 'vuoto' }, T.og_team_nessuno),
+      el('button', { class: 'og-testo', type: 'button', onclick: () => { location.hash = 'calendario'; } }, T.og_apri_calendario));
+  }
+
+  let socFare = '';
+  async function vistaFare(main) {
+    const o = oggi(), limite = piuGiorni(o, 91);
+    const [c, cal] = await Promise.all([leggiCose(),
+      gestore() ? rpc('calendario_assenze', { inizio: o, fine: limite }).catch(() => null) : null]);
+    // le richieste per giorni più lontani (o già passati): il calendario di quei giorni
+    await Promise.all(c.voci.filter(v => v.tipo === 'richiesta' && (v.q.dal < o || v.q.al > limite)).slice(0, 10).map(async v => {
+      const ultimo = piuGiorni(v.q.dal, 91);
+      v.cal = await rpc('calendario_assenze', { inizio: v.q.dal, fine: v.q.al < ultimo ? v.q.al : ultimo }).catch(() => null);
+    }));
+    const mie = societaPer('ufficio_personale', 'sponsor');
+    if (socFare && !mie.some(s => s.id === socFare)) socFare = '';
+    const lista = c.voci.filter(v => !socFare || v.soc === socFare);
+    const opz = { ditta: mie.length > 1 && !socFare, cal };
+    const gruppi = ['urgenti', 'approvare', 'controllare'].map(g => gruppoCose(g, lista.filter(v => v.gruppo === g), opz)).filter(Boolean);
+    const scad = c.scadenze.filter(s => !socFare || s.soc === socFare).slice(0, 8);
+    metti(main, el('div', { class: 'sezione-testa' }, el('div', {}, el('h1', {}, T.sez_fare),
+      el('p', { class: 'spiega' }, T.fare_quante(maiuscola(giornoLungo(o, true)), lista.length)))),
+    ditte(mie, socFare, id => { socFare = id; mostraSezione({ silenzioso: true }); }, true),
+    c.mancano ? el('p', { class: 'avviso-riga' }, T.fare_incompleta, ' ',
+      el('button', { class: 'btn piccolo', type: 'button', onclick: () => mostraSezione() }, T.riprova)) : null,
+    el('div', { class: 'due' }, el('div', {}, gruppi.length ? gruppi : c.mancano ? null
+      : el('section', { class: 'card fatto' }, el('h3', {}, T.fare_tutto), el('p', { class: 'spiega' }, T.fare_tutto_spiega))),
+    el('div', {}, cal ? cardOggiUfficio(cal, socFare) : null, cardScadenze(scad))));
   }
 
   // ========================================================= richieste
@@ -1913,7 +2263,7 @@
           onchange: e => { filtroRichieste = e.target.value; mostraSezione(); } },
           el('option', { value: 'richiesta', selected: filtroRichieste === 'richiesta' }, T.da_decidere),
           el('option', { value: '', selected: !filtroRichieste }, T.tutte_richieste)))),
-      el('div', { class: 'card' }, tabella([T.persona, T.tipo, T.periodo, { t: T.quanto, c: 'num' },
+      el('div', { class: 'card' }, tabellaSchede([T.persona, T.tipo, T.periodo, { t: T.quanto, c: 'num' },
         { t: T.saldo_dopo, c: 'num' }, T.stato, T.nota_ufficio, ''], righe,
         filtroRichieste ? T.nessuna_da_decidere : T.nessuno)),
       cert,
@@ -2370,47 +2720,55 @@
   // ============================================================ persone
   let elencoPersone = [];
   // tempo determinato: in evidenza negli ultimi 60 giorni, in rosso se già scaduto
-  function contratto(p) {
+  function contratto(p, breve) {
     if (p.tipo_contratto !== 'determinato' || !p.scadenza_contratto) return null;
     const giorni = (new Date(p.scadenza_contratto + 'T00:00:00') - new Date(oggi() + 'T00:00:00')) / 86400000;
     const classe = giorni < 0 ? 'rifiutata' : giorni <= 60 ? 'richiesta' : 'info';
-    return el('span', { class: 'stato ' + classe },
-      (giorni < 0 ? T.td_scaduto : T.td_fino)(data(p.scadenza_contratto)));
+    const testo = (giorni < 0 ? T.td_scaduto : T.td_fino)(data(p.scadenza_contratto));
+    return el('span', { class: 'stato ' + classe, title: testo }, breve ? T.contratto_fino(data(p.scadenza_contratto)) : testo);
   }
-  let filtroPersoneSoc = '';
+  let filtroPersoneSoc = '', cercaPersone = '';
+  const senzaAccenti = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+  const attivitaDi = p => (p.dipendente || p.collaboratore ? p.qualifica || (p.collaboratore ? T.lavoro_autonomo : '')
+    : p.ruoli.map(r => T['ruolo_' + r.ruolo]).join(', '));
+  const cosePersona = p => (cose ? cose.voci.filter(v => v.pid === p.id) : []);
   async function vistaPersone(main) {
-    elencoPersone = await rpc('persone_elenco');
-    const lista = elencoPersone.filter(p => !filtroPersoneSoc || p.societa === filtroPersoneSoc);
-    const riga = p => el('tr', { class: 'cliccabile', tabindex: '0',
-      onclick: () => apriScheda(p), onkeydown: e => { if (e.key === 'Enter') apriScheda(p); } },
-      el('td', {}, el('strong', {}, `${p.cognome} ${p.nome}`),
-        p.collaboratore ? el('span', { class: 'sotto' },
-            [p.qualifica, p.partita_iva ? `${T.partita_iva_breve} ${p.partita_iva}` : identificativo(p)]
-              .filter(Boolean).join(' · ') || T.lavoro_autonomo)
-        : p.dipendente ? ([p.qualifica, identificativo(p)].some(Boolean)
-            ? el('span', { class: 'sotto' }, [p.qualifica, identificativo(p)].filter(Boolean).join(' · ')) : null)
-          : el('span', { class: 'sotto' }, p.ruoli.map(r => T['ruolo_' + r.ruolo]).join(', '))),
-      el('td', {}, nomeSocieta(p.societa)),
-      el('td', {}, p.email),
-      el('td', {}, p.collegato ? el('span', { class: 'stato approvata' }, T.collegato)
-                               : el('span', { class: 'stato info' }, T.da_invitare)),
-      el('td', {}, p.attivo ? contratto(p) : el('span', { class: 'stato annullata' }, T.non_attivo)));
-    // tre gruppi separati: i collaboratori esterni non si confondono con i dipendenti
-    const gruppi = [
-      { t: T.gruppo_dipendenti, persone: lista.filter(p => p.dipendente) },
-      { t: T.gruppo_collaboratori, spiega: T.collaboratori_spiega, persone: lista.filter(p => p.collaboratore) },
-      { t: T.gruppo_accessi, spiega: T.accessi_spiega, persone: lista.filter(p => !p.dipendente && !p.collaboratore) },
-    ].filter(g => g.persone.length);
-    metti(main, 
+    [elencoPersone] = await Promise.all([rpc('persone_elenco'), gestore() && !cose ? leggiCose().catch(() => null) : null]);
+    const mie = societa.filter(s => s.attiva && elencoPersone.some(p => p.societa === s.id));
+    if (filtroPersoneSoc && !mie.some(s => s.id === filtroPersoneSoc)) filtroPersoneSoc = '';
+    const box = el('div', {});
+    const riga = p => {
+      const n = cosePersona(p).length;
+      return el('button', { class: 'voce-lista' + (p.attivo ? '' : ' spenta'), type: 'button', onclick: () => apriScheda(p) },
+        el('span', {}, el('strong', {}, `${p.cognome} ${p.nome}`), mie.length > 1 && !filtroPersoneSoc ? etichettaDitta(p.societa) : null,
+          el('small', {}, attivitaDi(p) || p.email)),
+        el('span', { class: 'segni' }, n ? el('span', { class: 'stato richiesta' }, T.da_fare_n(n)) : null,
+          p.attivo ? contratto(p, true) : el('span', { class: 'stato annullata' }, T.non_attivo),
+          p.attivo && p.gestisci && !p.collegato ? el('span', { class: 'stato info' }, T.da_invitare) : null));
+    };
+    const riempi = () => {
+      const parole = senzaAccenti(cercaPersone).split(/\s+/).filter(Boolean);
+      const lista = elencoPersone.filter(p => (!filtroPersoneSoc || p.societa === filtroPersoneSoc)
+        && parole.every(x => senzaAccenti(`${p.nome} ${p.cognome} ${p.email} ${p.qualifica || ''}`).includes(x)));
+      // tre gruppi separati: i collaboratori esterni non si confondono con i dipendenti
+      const gruppi = [
+        { t: T.gruppo_dipendenti, persone: lista.filter(p => p.dipendente) },
+        { t: T.gruppo_collaboratori, spiega: T.collaboratori_spiega, persone: lista.filter(p => p.collaboratore) },
+        { t: T.gruppo_accessi, spiega: T.accessi_spiega, persone: lista.filter(p => !p.dipendente && !p.collaboratore) },
+      ].filter(g => g.persone.length);
+      metti(box, gruppi.length ? gruppi.map(g => el('section', { class: 'card elenco-voci' },
+        el('h3', {}, g.t, ' ', el('span', { class: 'quanti' }, g.persone.length)), g.spiega ? el('p', { class: 'spiega' }, g.spiega) : null, g.persone.map(riga)))
+        : el('div', { class: 'card' }, el('p', { class: 'vuoto' }, cercaPersone ? T.persone_nessuna(cercaPersone) : T.nessuno)));
+    };
+    riempi();
+    metti(main,
       el('div', { class: 'sezione-testa' }, el('h1', {}, T.sez_persone),
-        el('div', { class: 'strumenti' },
-          selectFiltro(T.societa, T.tutte_aziende, filtroPersoneSoc, societa.filter(s => s.attiva).map(s => [s.id, s.nome]),
-            v => { filtroPersoneSoc = v; mostraSezione(); }),
-          gestore() ? el('button', { class: 'btn primary', type: 'button', onclick: () => apriScheda(null) }, T.nuova_persona) : null)),
-      ...(gruppi.length ? gruppi.map(g => el('div', { class: 'card' },
-        el('h3', {}, g.t), g.spiega ? el('p', { class: 'spiega' }, g.spiega) : null,
-        tabella([T.persona, T.societa, T.email, T.accesso, g.persone[0].dipendente ? T.contratto : ''], g.persone.map(riga))))
-        : [el('div', { class: 'card' }, el('p', { class: 'vuoto' }, T.nessuno))]));
+        gestore() ? el('div', { class: 'strumenti' },
+          el('button', { class: 'btn primary', type: 'button', onclick: () => apriScheda(null) }, T.nuova_persona)) : null),
+      el('input', { type: 'search', class: 'cerca filtro', placeholder: T.persone_cerca, 'aria-label': T.persone_cerca, value: cercaPersone,
+        oninput: e => { cercaPersone = e.target.value; riempi(); } }),
+      ditte(mie, filtroPersoneSoc, id => { filtroPersoneSoc = id; mostraSezione({ silenzioso: true }); }, true),
+      box);
   }
 
   // alChiudere: cosa fare quando il pannello si chiude (per esempio spegnere la fotocamera)
@@ -2433,18 +2791,28 @@
   }
   function escPannello(e) { if (e.key === 'Escape') chiudiPannello(); }
 
+  // righe «etichetta: valore» da leggere; quelle vuote non si mostrano
+  const dati = (coppie, vuoto) => {
+    const righe = coppie.filter(([, v]) => v != null && v !== '' && v !== false);
+    return righe.length ? el('div', { class: 'dati' }, righe.map(([k, v]) => el('div', { class: 'dato' }, el('span', {}, k), el('b', {}, v))))
+      : el('p', { class: 'vuoto' }, vuoto || T.nessuno);
+  };
+
   // coordinate bancarie per i pagamenti (migrazione 47): IBAN e BIC, oppure numero di conto con sort code
   // (Regno Unito) o routing number (Stati Uniti). Il database ricontrolla tutto, cifre di controllo comprese.
   function cardBanca(p) {
     const box = el('div', { class: 'card' }, el('h3', {}, T.banca_titolo), el('p', { class: 'carica' }, T.carico));
+    let scrive = false;
     const disegna = async () => {
       let d;
       try { d = await rpc('banca_leggi', { pid: p.id }); } catch (e) { box.lastChild.textContent = T.carica_errore; return; }
       const b = d.banca || {};
       const etCodice = p.societa === 'UK' ? T.banca_codice_uk : p.societa === 'US' ? T.banca_codice_us : T.banca_codice;
-      if (!d.gestisci) {
-        metti(box, el('h3', {}, T.banca_titolo), tabellaLettura([[T.banca_intestatario, b.intestatario], [T.banca_nome, b.banca],
-          [T.banca_iban, b.iban], [T.banca_bic, b.bic], [T.banca_swift, b.bic_swift], [T.banca_conto, b.numero_conto], [etCodice, b.codice_banca]], T.banca_nessuna));
+      if (!d.gestisci || !scrive) {
+        metti(box, el('h3', {}, T.banca_titolo), dati([[T.banca_intestatario, b.intestatario], [T.banca_nome, b.banca],
+          [T.banca_iban, b.iban], [T.banca_bic, b.bic], [T.banca_swift, b.bic_swift], [T.banca_conto, b.numero_conto], [etCodice, b.codice_banca]], T.banca_nessuna),
+        d.gestisci ? el('div', { class: 'azioni-modulo' }, el('button', { class: 'btn', type: 'button', onclick: () => { scrive = true; disegna(); } },
+          d.banca ? T.modifica : T.banca_inserisci)) : null);
         return;
       }
       const f = {
@@ -2467,6 +2835,7 @@
           try {
             await rpc('banca_salva', { pid: p.id, dati: Object.fromEntries(Object.entries(f).map(([k, i]) => [k, i.value])) });
             avviso(T.salvato);
+            scrive = false;
             disegna();
           } catch (x) { msg.textContent = messaggioErrore(x); msg.className = 'msg err'; }
         } },
@@ -2476,27 +2845,38 @@
             campo(T.banca_swift, f.bic_swift, T.banca_swift_aiuto),
             campo(T.banca_conto, f.numero_conto), campo(etCodice, f.codice_banca)),
           b.aggiornato_il ? el('p', { class: 'spiega' }, `${T.banca_aggiornate} ${data(b.aggiornato_il.slice(0, 10))}. ${T.banca_togli_aiuto}`) : null,
-          el('div', { class: 'azioni-modulo' }, el('button', { class: 'btn primary', type: 'submit' }, T.salva_btn), msg)));
+          el('div', { class: 'azioni-modulo' }, el('button', { class: 'btn primary', type: 'submit' }, T.salva_btn),
+            el('button', { class: 'btn', type: 'button', onclick: () => { scrive = false; disegna(); } }, T.annulla), msg)));
     };
     disegna();
     return box;
   }
 
-  async function apriScheda(p) {
+  async function apriScheda(p, scheda) {
     chiudiPannello();
     const nuova = !p;
     const modifica = nuova ? gestore() : !!p.gestisci;
     p = p || { nome: '', cognome: '', email: '', societa: (societaPer('ufficio_personale')[0] || {}).id,
                dipendente: true, attivo: true, ore_settimana: [8, 8, 8, 8, 8, 0, 0], ruoli: [] };
     const corpo = el('div', {});
-    const pannello = el('div', { class: 'pannello', role: 'dialog', 'aria-modal': 'true', 'aria-label': T.scheda },
+    const barra = el('nav', { class: 'ditte sotto-voci', 'aria-label': T.sezioni });
+    const pannello = el('div', { class: 'pannello largo', role: 'dialog', 'aria-modal': 'true', 'aria-label': T.scheda },
       el('div', { class: 'pannello-testa' },
-        el('h2', {}, nuova ? T.nuova_persona : `${p.cognome} ${p.nome}`),
+        el('div', {}, el('h2', {}, nuova ? T.nuova_persona : `${p.nome} ${p.cognome}`),
+          nuova ? null : el('p', { class: 'spiega' }, [attivitaDi(p), p.societa ? nomeBreve(p.societa) : null, p.attivo ? null : T.non_attivo].filter(Boolean).join(', '))),
         el('button', { class: 'btn piccolo', type: 'button', onclick: chiudiPannello }, T.chiudi)),
-      corpo);
+      nuova ? null : barra, corpo);
     const velo = el('div', { class: 'velo', onclick: e => { if (e.target === velo) chiudiPannello(); } }, pannello);
     document.body.append(velo);
     document.addEventListener('keydown', escPannello);
+    // dopo un salvataggio la scheda si riapre sulla stessa sezione, con i dati nuovi
+    const riapri = async (id, quale) => {
+      elencoPersone = await rpc('persone_elenco');
+      if (attuale() && ['persone', 'fare', 'lavoratori'].includes(attuale().id)) mostraSezione({ silenzioso: true });
+      const fresca = elencoPersone.find(x => x.id === id);
+      if (!document.body.contains(velo) && !nuova) return;
+      if (fresca) apriScheda(fresca, quale); else chiudiPannello();
+    };
 
     // --- anagrafica
     const f = {
@@ -2598,10 +2978,7 @@
           comune_sede: f.rapporto.value === 'dipendente' ? f.comune_sede.value : '',
           ore_settimana: ore.map(i => Number(i.value || 0)) } });
         avviso(T.salvato);
-        elencoPersone = await rpc('persone_elenco');
-        if (attuale() && attuale().id === 'persone') mostraSezione();
-        const fresca = elencoPersone.find(x => x.id === id);
-        if (fresca) apriScheda(fresca); else chiudiPannello();
+        await riapri(id, 'dati');
       } catch (x) { msg.textContent = messaggioErrore(x); msg.className = 'msg err'; }
     } },
       el('h3', {}, T.scheda),
@@ -2617,13 +2994,32 @@
         cDiritto,
         cOrario),
       modifica ? el('p', { class: 'spiega' }, T.disattiva_aiuto) : null,
-      modifica ? el('div', { class: 'azioni-modulo' }, el('button', { class: 'btn primary', type: 'submit' }, T.salva_btn), msg) : null);
-    corpo.append(formScheda);
-    if (nuova) { f.cognome.focus(); return; }
+      el('div', { class: 'azioni-modulo' }, el('button', { class: 'btn primary', type: 'submit' }, T.salva_btn),
+        nuova ? null : el('button', { class: 'btn', type: 'button', onclick: () => { formScheda.replaceWith(cardDati); } }, T.annulla), msg));
+    if (nuova) { corpo.append(formScheda); f.cognome.focus(); return; }
+
+    // --- i dati da leggere; «Modifica» apre il modulo al loro posto
+    const orario = (p.ore_settimana || []).map(Number), somma = orario.reduce((a, b) => a + b, 0);
+    const cardDati = el('div', { class: 'card' }, el('h3', {}, T.scheda), dati([
+      [T.nome, p.nome], [T.cognome, p.cognome], [T.email, p.email],
+      [T.rapporto, T['rapporto_' + (p.collaboratore ? 'collaboratore' : p.dipendente ? 'dipendente' : 'accesso')]],
+      [p.collaboratore ? T.attivita : T.qualifica, p.qualifica], [T.societa, p.societa ? nomeSocieta(p.societa) : null],
+      [T.partita_iva, p.partita_iva], [T.codice_fiscale, p.codice_fiscale], [T.numero_avs, p.numero_avs], [T.numero_ni, p.numero_ni],
+      [T.numero_ssn, ssnCoperto(p.numero_ssn)], [T.comune_sede, p.comune_sede],
+      [p.collaboratore ? T.inizio_collaborazione : T.assunzione, data(p.data_assunzione)],
+      [T.contratto, p.dipendente && p.tipo_contratto ? T['tempo_' + p.tipo_contratto] : null],
+      [T.scadenza_contratto, p.tipo_contratto === 'determinato' ? data(p.scadenza_contratto) : null],
+      [p.collaboratore ? T.fine_collaborazione : T.cessazione, data(p.data_cessazione)],
+      [T.diritto, p.dipendente && p.diritto_ferie_annuo != null ? num(p.diritto_ferie_annuo) : null],
+      [T.orario, p.dipendente && somma ? [T.ore_settimana_n(num(somma)), el('small', {}, orario.map((h, i) => (h ? `${T.giorni_sett[i]} ${num(h)}` : null)).filter(Boolean).join(' · '))] : null],
+      [T.attivo, p.attivo ? T.si : T.no]]),
+    p.collaboratore ? el('p', { class: 'nota-autonomo' }, T.autonomo_spiega) : null,
+    modifica ? el('div', { class: 'azioni-modulo' }, el('button', { class: 'btn', type: 'button',
+      onclick: () => { cardDati.replaceWith(formScheda); f.cognome.focus(); } }, T.modifica)) : null);
 
     // --- accesso e ruoli
     const esitoInvito = el('p', { class: 'msg', role: 'status' });
-    corpo.append(el('div', { class: 'card' },
+    const cardAccesso = () => el('div', { class: 'card' },
       el('h3', {}, T.accesso),
       el('p', {}, p.collegato ? el('span', { class: 'stato approvata' }, T.collegato) : el('span', { class: 'stato info' }, T.da_invitare)),
       // una scheda «solo accesso» senza ruolo, all'accesso, non vedrebbe niente
@@ -2642,32 +3038,99 @@
           } catch (x) {
             esitoInvito.textContent = T.invito_errore; esitoInvito.className = 'msg err';
           } finally { ev.target.disabled = false; }
-        } }, T.invita), esitoInvito) : null));
+        } }, T.invita), esitoInvito) : null);
 
-    // --- coordinate bancarie (migrazione 47): solo l'ufficio del personale della società
-    if (modifica && (p.dipendente || p.collaboratore)) corpo.append(cardBanca(p));
-    // --- timbratura da remoto (migrazione 35)
-    if (p.dipendente || p.collaboratore) corpo.append(cardTimbraturaScheda(p, modifica));
-    // --- saldi (solo dipendenti) oppure indisponibilità comunicate (collaboratori esterni)
-    if (p.dipendente) {
-      const boxSaldi = el('div', { class: 'card' }, el('h3', {}, T.saldi), el('p', { class: 'carica' }, T.carico));
-      corpo.append(boxSaldi);
-      disegnaSaldi(p, boxSaldi, modifica);
-    } else if (p.collaboratore) {
-      const boxInd = el('div', { class: 'card' }, el('h3', {}, T.indisponibilita_persona), el('p', { class: 'carica' }, T.carico));
-      corpo.append(boxInd);
-      const disegna = async () => {
-        let lista;
-        try { lista = await rpc('indisponibilita_elenco', { pid: p.id }); } catch (e) { boxInd.lastChild.textContent = T.carica_errore; return; }
-        metti(boxInd, el('h3', {}, T.indisponibilita_persona),
-          tabella(intestIndisponibilita(false), righeIndisponibilita(lista, false, disegna), T.nessuna_comunicazione));
+    const persona = p.dipendente || p.collaboratore;
+    // --- in breve: le cose da fare e quello che si cerca più spesso
+    const inBreve = () => {
+      const fare = el('div', {}), breve = el('section', { class: 'card' }, el('h3', {}, T.breve_titolo), el('p', { class: 'carica' }, T.carico));
+      const disegnaFare = async nuove => {
+        if (!gestore() && !puoSponsor()) return;
+        let c;
+        try { c = await (nuove || !cose ? leggiCose(nuove) : cose); } catch (e) { return; }
+        const mie = c.voci.filter(v => v.pid === p.id);
+        metti(fare, mie.length ? el('section', { class: 'card cose' }, el('h3', {}, T.sez_fare, ' ', el('span', { class: 'quanti' }, mie.length)),
+          mie.map(v => voceCosa(v, { scheda: true, dopo: () => { disegnaFare(true); disegnaBreve(); disegnaTestata(); } }))) : null);
       };
-      disegna();
-    }
-    // --- documenti
-    const boxDoc = el('div', { class: 'card' }, el('h3', {}, T.documenti_persona), el('p', { class: 'carica' }, T.carico));
-    corpo.append(boxDoc);
-    disegnaDocumentiPersona(p, boxDoc);
+      const disegnaBreve = async () => {
+        const o = oggi(), spo = puoSponsor() && p.dipendente && socSponsor(p.societa);
+        const [cal, saldi, sp] = await Promise.all([persona ? rpc('calendario_assenze', { inizio: o, fine: piuGiorni(o, 60) }).catch(() => null) : null,
+          p.dipendente ? rpc('saldi_persona', { pid: p.id }).catch(() => null) : null,
+          spo ? rpc('sponsor_scheda', { pid: p.id }).catch(() => null) : null]);
+        const sue = cal ? cal.assenze.filter(a => a.persona_id === p.id && a.stato === 'approvata') : [];
+        const nomeA = a => (a.indisponibile ? T.cal_nondisp : nomeTipo(a.tipo_id, a.tipo));
+        const adesso = sue.find(a => a.dal <= o && a.al >= o), prossima = sue.find(a => a.dal > o);
+        const tr = cal ? (cal.trasferte || []).find(x => x.persona_id === p.id && x.dal <= o && x.al >= o) : null;
+        const u = c => { const s = saldi && saldi.ultimi.find(x => x.contatore === c); return s ? quantita(s.disponibile, s.unita) : null; };
+        const z = sp && sp.sponsorizzazioni.find(x => !x.terminata_il);
+        metti(breve, el('h3', {}, T.breve_titolo), dati([
+          [T.og_oggi, !cal ? null : adesso ? nomeA(adesso) + (adesso.al > o ? T.og_fino(giornoBreve(adesso.al)) : '')
+            : tr ? T.og_team_trasferta(tr.luogo) : T.breve_presente],
+          [T.breve_prossima, prossima ? `${nomeA(prossima)}, ${aParole(prossima.dal, prossima.al)}` : null],
+          [p.collaboratore ? T.rapporto : T.contratto, p.collaboratore ? T.rapporto_collaboratore : p.dipendente ? contratto(p) || (p.tipo_contratto ? T['tempo_' + p.tipo_contratto] : null) : null],
+          [p.collaboratore ? T.inizio_collaborazione : T.assunzione, data(p.data_assunzione)],
+          [T.breve_ferie, u('ferie')], [T.breve_permessi, u('rol')],
+          [T.breve_visto, !sp ? null : z ? (z.permesso_al ? T.sp_fino_al(data(z.permesso_al)) : T.sp_non_indicato) : T.sp_non_sponsorizzato],
+          [T.email, el('a', { href: 'mailto:' + p.email }, p.email)],
+          [T.accesso, el('span', { class: 'stato ' + (p.collegato ? 'approvata' : 'info') }, p.collegato ? T.collegato : T.da_invitare)]]));
+      };
+      disegnaFare(false); disegnaBreve();
+      return [fare, breve];
+    };
+    // --- assenze, saldi e timbratura (dipendenti) oppure indisponibilità comunicate (collaboratori esterni)
+    const assenzeOre = () => {
+      const out = [];
+      if (p.dipendente) {
+        const boxSaldi = el('div', { class: 'card' }, el('h3', {}, T.saldi), el('p', { class: 'carica' }, T.carico));
+        const boxAss = el('div', { class: 'card' }, el('h3', {}, T.breve_assenze), el('p', { class: 'carica' }, T.carico));
+        out.push(boxAss, boxSaldi);
+        disegnaSaldi(p, boxSaldi, modifica);
+        rpc('richieste_elenco', { solo_stato: null }).then(tutte => {
+          const sue = tutte.filter(q => q.persona_id === p.id).sort((a, b) => b.dal.localeCompare(a.dal));
+          metti(boxAss, el('h3', {}, T.breve_assenze), tabellaSchede([T.periodo, T.tipo, { t: T.quanto, c: 'num' }, T.stato, T.nota_col_breve], sue.map(q => el('tr', {},
+            el('td', {}, periodo(q)), el('td', {}, nomeTipo(q.tipo_id, q.tipo)), el('td', { class: 'num' }, quantita(q.durata, q.unita)), el('td', {}, stato(q.stato)),
+            el('td', {}, q.nota || '', q.nota_ufficio ? el('span', { class: 'sotto' }, q.nota_ufficio) : null))), T.breve_nessuna_assenza));
+        }).catch(() => { boxAss.lastChild.textContent = T.carica_errore; });
+      } else {
+        const boxInd = el('div', { class: 'card' }, el('h3', {}, T.indisponibilita_persona), el('p', { class: 'carica' }, T.carico));
+        out.push(boxInd);
+        const disegna = async () => {
+          let lista;
+          try { lista = await rpc('indisponibilita_elenco', { pid: p.id }); } catch (e) { boxInd.lastChild.textContent = T.carica_errore; return; }
+          metti(boxInd, el('h3', {}, T.indisponibilita_persona),
+            tabella(intestIndisponibilita(false), righeIndisponibilita(lista, false, disegna), T.nessuna_comunicazione));
+        };
+        disegna();
+      }
+      // timbratura da remoto (migrazione 35)
+      out.push(cardTimbraturaScheda(p, modifica));
+      return out;
+    };
+    const documenti = () => {
+      const boxDoc = el('div', { class: 'card' }, el('h3', {}, T.documenti_persona), el('p', { class: 'carica' }, T.carico));
+      disegnaDocumentiPersona(p, boxDoc);
+      return [boxDoc];
+    };
+    const sponsor = () => { const box = el('div', {}, el('p', { class: 'carica' }, T.carico)); corpoSponsor(p.id, box); return [box]; };
+
+    const sezioni = [persona ? ['breve', T.breve_titolo, inBreve] : null,
+      // coordinate bancarie (migrazione 47): solo l'ufficio del personale della società
+      ['dati', T.scheda_dati, () => [cardDati, modifica && persona ? cardBanca(p) : null]],
+      persona ? ['ore', p.dipendente ? T.scheda_ore : T.sez_indisponibilita, assenzeOre] : null,
+      ['documenti', T.documenti_persona, documenti],
+      p.dipendente && socSponsor(p.societa) && puoSponsor() ? ['sponsor', T.sez_sponsor, sponsor] : null,
+      modifica || p.ruoli.length ? ['accesso', T.accesso, () => [cardAccesso()]] : null].filter(Boolean);
+    // ogni sezione si costruisce la prima volta che si apre e poi resta: quello che si è scritto non si perde
+    const fatte = {};
+    const mostra = id => {
+      if (!sezioni.some(s => s[0] === id)) id = sezioni[0][0];
+      metti(barra, sezioni.map(([x, nome]) => el('button', { type: 'button', 'aria-current': x === id ? 'page' : null, onclick: () => mostra(x) }, nome)));
+      if (!fatte[id]) { fatte[id] = el('div', {}, sezioni.find(s => s[0] === id)[2]()); corpo.append(fatte[id]); }
+      for (const [k, n] of Object.entries(fatte)) n.hidden = k !== id;
+      const qui = barra.querySelector('[aria-current]');
+      if (barra.scrollWidth > barra.clientWidth) barra.scrollLeft = qui.offsetLeft - barra.offsetLeft - (barra.clientWidth - qui.offsetWidth) / 2;
+    };
+    mostra(scheda);
   }
 
   // ruoli dalla scheda (migrazione 28): chi è ufficio personale di una società li assegna e li toglie per
@@ -2680,9 +3143,9 @@
     const msg = el('p', { class: 'msg', role: 'status' });
     const ricarica = async () => {
       elencoPersone = await rpc('persone_elenco');
-      if (attuale() && attuale().id === 'persone') mostraSezione();
+      if (attuale() && attuale().id === 'persone') mostraSezione({ silenzioso: true });
       const fresca = elencoPersone.find(x => x.id === p.id);
-      if (fresca) apriScheda(fresca); else chiudiPannello();
+      if (fresca) apriScheda(fresca, 'accesso'); else chiudiPannello();
     };
     box.append(el('h4', {}, T.ruoli), p.ruoli.length
       ? el('ul', { class: 'elenco-ruoli' }, p.ruoli.map(r => el('li', {},
@@ -2925,69 +3388,70 @@
   const tabellaLettura = (coppie, vuoto) => tabella(['', ''], righeLettura(coppie), vuoto);
   const nomeVoce = v => T['voce_' + v] || v;
 
+  // la voce «Sponsor»: quattro schede, da fare | persone | licenza | guida (26/12/2026; prima tutto in una pagina)
   async function vistaSponsor(main) {
-    const [scad, elenco, uk, lic, cons] = await Promise.all([rpc('sponsor_scadenze'), rpc('sponsor_elenco'), rpc('ukvi_elenco'),
-      rpc('licenza_elenco'), rpc('conservazione_elenco')]);
-    const apri = (pid, testo) => el('button', { class: 'btn link', type: 'button', onclick: () => apriSponsor(pid) }, testo);
-    const righeScad = scad.map(s => el('tr', {},
-      el('td', {}, apri(s.persona_id, s.persona)),
-      el('td', {}, T['scad_' + s.tipo] || s.tipo),
-      el('td', {}, data(s.data)),
-      el('td', {}, el('span', { class: 'stato ' + (LIVELLO_STATO[s.livello] || 'info') }, T.sp_giorni(s.giorni)))));
-    const righe = elenco.map(p => {
-      const z = p.sponsorizzazione, c = p.rtw;
-      return el('tr', {},
-        el('td', {}, apri(p.id, `${p.cognome} ${p.nome}`),
-          p.data_cessazione ? el('span', { class: 'sotto' }, T.sp_cessato(data(p.data_cessazione))) : null),
-        el('td', {}, z ? [T['visto_' + z.tipo_visto] || z.tipo_visto, el('span', { class: 'sotto' }, `CoS ${z.cos_numero}`)]
-          : el('span', { class: 'sotto' }, T.sp_non_sponsorizzato)),
-        el('td', {}, z && z.permesso_al ? data(z.permesso_al) : '–'),
-        el('td', {}, c ? [data(c.eseguito_il), el('span', { class: 'sotto' }, [T['rtw_esito_' + c.esito],
-            c.valido_al ? T.sp_fino_al(data(c.valido_al)) : '', c.con_prova ? '' : T.rtw_senza_prova].filter(Boolean).join(' · '))]
-          : el('span', { class: 'stato rifiutata' }, T.sp_controllo_mancante)),
-        el('td', {}, p.passaporto_scadenza ? data(p.passaporto_scadenza) : '–'),
-        el('td', {}, p.mancanti.length
-          ? [el('span', { class: 'stato richiesta' }, T.sp_mancano_n(p.mancanti.length)),
-             el('span', { class: 'sotto' }, p.mancanti.map(nomeVoce).join(', '))]
-          : el('span', { class: 'stato approvata' }, T.sp_completo)));
-    });
-    // fase 3: licenza e persone chiave di ogni società sponsor che si gestisce, la conservazione dei documenti
-    const ricarica = () => mostraSezione();
-    const carteLic = lic.map(x => cardLicenza(x, elenco.filter(p => p.societa === x.societa), ricarica, lic.length > 1));
-    // i punti urgenti della licenza (rischio di revoca) si vedono anche in cima, con il rimando
-    const urgenti = lic.flatMap((x, k) => x.avvisi.filter(a => a.livello === 'rosso').map(a => [k, a]));
+    const [scad, elenco, uk, lic] = await Promise.all([rpc('sponsor_scadenze'), rpc('sponsor_elenco'), rpc('ukvi_elenco'),
+      rpc('licenza_elenco')]);
+    // i punti urgenti della licenza (rischio di revoca) si vedono in cima, con il rimando
+    const urgenti = lic.flatMap(x => x.avvisi.filter(a => a.livello === 'rosso'));
+    const mancanti = elenco.filter(p => p.mancanti.length || !p.rtw);
     metti(main,
-      el('div', { class: 'sezione-testa' },
-        el('div', {}, el('h1', {}, T.sez_sponsor), el('p', { class: 'spiega' }, T.sp_spiega)),
-        el('div', { class: 'strumenti' },
-          lic.length ? el('button', { class: 'btn', type: 'button', title: T.fas_aiuto, onclick: stampaFascicolo }, T.fas_btn) : null,
-          el('button', { class: 'btn', type: 'button', onclick: () => { location.hash = 'obblighi'; } }, T.sp_guida))),
-      urgenti.map(([k, a]) => el('p', { class: 'attenzione' }, testoAvvisoLic(a), ' ',
-        el('button', { class: 'btn link', type: 'button',
-          onclick: () => carteLic[k].scrollIntoView({ block: 'start', behavior: 'smooth' }) }, T.lic_titolo))),
-      cardUkvi(uk, ricarica),
-      el('div', { class: 'card' }, el('h2', {}, T.sp_scadenze),
-        tabella([T.persona, T.sp_cosa, T.sp_quando, ''], righeScad, T.sp_nessuna_scadenza)),
-      el('div', { class: 'card' }, el('h2', {}, T.sp_lavoratori),
-        tabella([T.persona, T.sp_sponsorizzazione, T.sp_permesso_al, T.sp_ultimo_controllo, T.sp_passaporto, T.sp_documenti],
-          righe, T.nessuno)),
-      carteLic,
+      el('div', { class: 'sezione-testa' }, el('div', {}, el('h1', {}, T.sez_sponsor), el('p', { class: 'spiega' }, T.sp_spiega))),
+      urgenti.length ? el('div', { class: 'card urgenti' }, urgenti.map(a => el('p', { class: 'attenzione' }, testoAvvisoLic(a))),
+        el('div', { class: 'azioni-modulo' }, el('button', { class: 'btn', type: 'button', onclick: () => { location.hash = 'licenza'; } }, T.sp_apri_licenza))) : null,
+      cardUkvi(uk, () => mostraSezione()),
+      el('div', { class: 'due' },
+        el('section', { class: 'card elenco-voci' }, el('h2', {}, T.sp_scadenze), scad.length ? scad.map(s => el('button', { class: 'voce-lista', type: 'button',
+          onclick: () => apriLavoratore(s.persona_id) },
+          el('span', {}, el('strong', {}, s.persona), el('small', {}, `${T['scad_' + s.tipo] || s.tipo}, ${data(s.data)}`)),
+          el('span', { class: 'segni' }, el('span', { class: 'stato ' + (LIVELLO_STATO[s.livello] || 'info') }, T.sp_giorni(s.giorni)))))
+          : el('p', { class: 'vuoto' }, T.sp_nessuna_scadenza)),
+        el('section', { class: 'card elenco-voci' }, el('h2', {}, T.sp_da_completare), mancanti.length ? mancanti.map(p => el('button', { class: 'voce-lista', type: 'button',
+          onclick: () => apriLavoratore(p.id) },
+          el('span', {}, el('strong', {}, `${p.nome} ${p.cognome}`),
+            el('small', {}, [p.rtw ? null : T.sp_controllo_mancante, p.mancanti.map(nomeVoce).join(', ')].filter(Boolean).join('. '))),
+          p.mancanti.length ? el('span', { class: 'segni' }, el('span', { class: 'stato richiesta' }, T.sp_mancano_n(p.mancanti.length))) : null))
+          : el('p', { class: 'vuoto' }, T.sp_tutti_completi))));
+  }
+
+  async function vistaLavoratori(main) {
+    const elenco = await rpc('sponsor_elenco');
+    metti(main,
+      el('div', { class: 'sezione-testa' }, el('div', {}, el('h1', {}, T.sez_sponsor), el('p', { class: 'spiega' }, T.sp_persone_spiega))),
+      el('section', { class: 'card elenco-voci' }, elenco.length ? elenco.map(p => {
+        const z = p.sponsorizzazione, c = p.rtw;
+        return el('button', { class: 'voce-lista', type: 'button', onclick: () => apriLavoratore(p.id) },
+          el('span', {}, el('strong', {}, `${p.cognome} ${p.nome}`),
+            el('small', {}, [z ? `${T['visto_' + z.tipo_visto] || z.tipo_visto}, CoS ${z.cos_numero}` : T.sp_non_sponsorizzato,
+              z && z.permesso_al ? `${T.sp_permesso_al}: ${data(z.permesso_al)}` : null, p.data_cessazione ? T.sp_cessato(data(p.data_cessazione)) : null].filter(Boolean).join(' · ')),
+            el('small', {}, [c ? `${T.sp_ultimo_controllo}: ${data(c.eseguito_il)} (${[T['rtw_esito_' + c.esito], c.valido_al ? T.sp_fino_al(data(c.valido_al)) : '', c.con_prova ? '' : T.rtw_senza_prova].filter(Boolean).join(', ')})` : null,
+              p.passaporto_scadenza ? `${T.sp_passaporto}: ${data(p.passaporto_scadenza)}` : null].filter(Boolean).join(' · '))),
+          el('span', { class: 'segni' }, c ? null : el('span', { class: 'stato rifiutata' }, T.sp_controllo_mancante),
+            p.mancanti.length ? el('span', { class: 'stato richiesta', title: p.mancanti.map(nomeVoce).join(', ') }, T.sp_mancano_n(p.mancanti.length))
+              : el('span', { class: 'stato approvata' }, T.sp_completo)));
+      }) : el('p', { class: 'vuoto' }, T.nessuno)));
+  }
+
+  // fase 3: licenza e persone chiave di ogni società sponsor che si gestisce, la conservazione dei documenti
+  async function vistaLicenza(main) {
+    const [elenco, lic, cons] = await Promise.all([rpc('sponsor_elenco'), rpc('licenza_elenco'), rpc('conservazione_elenco')]);
+    const ricarica = async () => { await contaDaDecidere(); await mostraSezione(); };
+    metti(main,
+      el('div', { class: 'sezione-testa' }, el('h1', {}, T.sez_sponsor),
+        lic.length ? el('div', { class: 'strumenti' },
+          el('button', { class: 'btn', type: 'button', title: T.fas_aiuto, onclick: stampaFascicolo }, T.fas_btn)) : null),
+      lic.map(x => cardLicenza(x, elenco.filter(p => p.societa === x.societa), ricarica, lic.length > 1)),
       lic.length ? cardConservazione(cons, ricarica) : null);
   }
 
-  // la scheda di un dipendente: si ridisegna dopo ogni salvataggio; chiusa, si aggiorna l'elenco
-  function apriSponsor(pid) {
-    const corpo = el('div', {}, el('p', { class: 'carica' }, T.carico));
-    const titolo = el('h2', {}, T.sez_sponsor);
-    apriVelo(el('div', { class: 'pannello largo', role: 'dialog', 'aria-modal': 'true', 'aria-label': T.sez_sponsor },
-      el('div', { class: 'pannello-testa' }, titolo,
-        el('button', { class: 'btn piccolo', type: 'button', onclick: chiudiPannello }, T.chiudi)),
-      corpo), () => { if (attuale() && attuale().id === 'sponsor') mostraSezione(); });
+  // la parte sponsor di un dipendente: si ridisegna dopo ogni salvataggio. Sta nella sua scheda (ufficio personale)
+  // o in un pannello a sé, per chi ha solo il ruolo sponsor; alTitolo riceve i dati della persona
+  async function corpoSponsor(pid, corpo, alTitolo) {
     const disegna = async () => {
       let s, docs;
       try { [s, docs] = await Promise.all([rpc('sponsor_scheda', { pid }), rpc('documenti_elenco', { pid })]); }
       catch (e) { metti(corpo, el('p', { class: 'msg err' }, messaggioErrore(e))); return; }
-      titolo.textContent = `${s.persona.cognome} ${s.persona.nome}`;
+      if (alTitolo) alTitolo(s.persona);
       metti(corpo,
         s.gestisci ? null : el('p', { class: 'spiega' }, T.sp_sola_lettura),
         boxSponsorizzazione(s, disegna),
@@ -2997,7 +3461,16 @@
         boxRecapiti(s, disegna),
         boxDocumentiSponsor(s, docs, disegna));
     };
-    disegna();
+    await disegna();
+  }
+  function apriSponsor(pid) {
+    const corpo = el('div', {}, el('p', { class: 'carica' }, T.carico));
+    const titolo = el('h2', {}, T.sez_sponsor);
+    apriVelo(el('div', { class: 'pannello largo', role: 'dialog', 'aria-modal': 'true', 'aria-label': T.sez_sponsor },
+      el('div', { class: 'pannello-testa' }, titolo,
+        el('button', { class: 'btn piccolo', type: 'button', onclick: chiudiPannello }, T.chiudi)),
+      corpo));
+    corpoSponsor(pid, corpo, p => { titolo.textContent = `${p.nome} ${p.cognome}`; });
   }
 
   function boxSponsorizzazione(s, dopo) {
@@ -3264,7 +3737,7 @@
   // la pagina «Sponsorship»: tutte le comunicazioni da fare, le assenze senza paga indicata, il registro
   function cardUkvi(uk, dopo) {
     const zona = el('div', {});
-    const apri = (pid, testo) => el('button', { class: 'btn link', type: 'button', onclick: () => apriSponsor(pid) }, testo);
+    const apri = (pid, testo) => el('button', { class: 'btn link', type: 'button', onclick: () => apriLavoratore(pid) }, testo);
     const modulo = v => {
       metti(zona, moduloUkvi(v, { persone: uk.persone, societa: uk.societa, dopo, annulla: () => metti(zona) }));
       zona.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
@@ -3274,12 +3747,12 @@
       el('h2', {}, T.ukvi_titolo), el('p', { class: 'spiega' }, T.ukvi_spiega),
       uk.senza_paga.length ? el('p', { class: 'attenzione' }, T.ukvi_senza_paga + ' ',
         uk.senza_paga.flatMap((x, k) => [k ? ', ' : '', apri(x.persona_id, x.persona), ` (${x.n})`])) : null,
-      tabella([T.persona, T.sp_cosa, T.ukvi_fatto_il, T.ukvi_scade, ''], righeDaFare(uk.da_fare, chi, modulo), T.ukvi_niente),
+      tabellaSchede([T.persona, T.sp_cosa, T.ukvi_fatto_il, T.ukvi_scade, ''], righeDaFare(uk.da_fare, chi, modulo), T.ukvi_niente),
       el('div', { class: 'azioni-modulo' },
         el('button', { class: 'btn', type: 'button', onclick: () => modulo({}) }, T.ukvi_nuova)),
       zona,
       uk.registro.length ? el('details', {}, el('summary', {}, T.ukvi_registro_n(uk.registro.length)),
-        tabella([T.persona, T.sp_cosa, T.ukvi_fatto_il, T.ukvi_esito, ''], righeRegistro(uk.registro, chi, modulo, dopo))) : null);
+        tabellaSchede([T.persona, T.sp_cosa, T.ukvi_fatto_il, T.ukvi_esito, ''], righeRegistro(uk.registro, chi, modulo, dopo))) : null);
   }
 
   // la scheda del lavoratore: contatori, assenze con la paga, comunicazioni sue
@@ -3610,7 +4083,7 @@
   // i documenti con una data di conservazione: quelli oltre la data si possono distruggere (con conferma)
   function cardConservazione(cons, dopo) {
     const scaduti = cons.documenti.filter(d => d.scaduto), altri = cons.documenti.filter(d => !d.scaduto);
-    const apri = (pid, testo) => el('button', { class: 'btn link', type: 'button', onclick: () => apriSponsor(pid) }, testo);
+    const apri = (pid, testo) => el('button', { class: 'btn link', type: 'button', onclick: () => apriLavoratore(pid) }, testo);
     const regola = d => T['cons_regola_' + d.regola] || d.regola;
     const categoria = c => T['cat_' + c] || c;
     const intest = [T.persona, T.titolo_doc, T.cons_fino, ''];
@@ -3766,10 +4239,8 @@
     const g = (window.GUIDA_SPONSOR || {})[L] || (window.GUIDA_SPONSOR || {}).it;
     if (!g) { metti(main, el('p', { class: 'msg err' }, T.carica_errore)); return; }
     metti(main,
-      el('div', { class: 'sezione-testa' }, el('div', {}, el('h1', {}, g.titolo)),
-        puoSponsor() ? el('div', { class: 'strumenti' },
-          el('button', { class: 'btn', type: 'button', onclick: () => { location.hash = 'sponsor'; } }, T.sez_sponsor)) : null),
-      el('div', { class: 'card guida' }, g.intro.map(p => el('p', {}, p))),
+      el('div', { class: 'sezione-testa' }, el('h1', {}, T.sez_sponsor)),
+      el('div', { class: 'card guida' }, el('h2', {}, g.titolo), g.intro.map(p => el('p', {}, p))),
       g.sezioni.map(x => el('div', { class: 'card guida' },
         el('h2', {}, x.t),
         (x.p || []).map(p => el('p', {}, p)),
@@ -3813,8 +4284,8 @@
   const sterline = v => (v == null ? '–'
     : '£ ' + new Intl.NumberFormat(loc(), { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(v));
 
-  function moduloBuste(persone, docs, dopo) {
-    const socs = societaPer('ufficio_personale', 'consulente').filter(s => s.buste_paga === 'lettura');
+  function moduloBuste(persone, docs, dopo, soc) {
+    const socs = societaPer('ufficio_personale', 'consulente').filter(s => s.buste_paga === 'lettura' && (!soc || s.id === soc));
     if (!socs.length) return null;
     const dip = persone.filter(p => p.dipendente && socs.some(s => s.id === p.societa)
       && (p.gestisci || (consulente() && ha('consulente', p.societa))));
@@ -3989,10 +4460,6 @@
       el('div', { class: 'modulo' }, campo(T.bu_file, file, null, 'largo')),
       msg, esito);
   }
-  const moduloBusteCard = (persone, docs) => {
-    const m = moduloBuste(persone, docs, () => mostraSezione());
-    return m ? el('div', { class: 'card' }, m) : null;
-  };
 
   // filtri della pagina Documenti: azienda, persona, anno e mese (restano finché la pagina è aperta)
   const filtriArchivio = { societa: '', persona: '', anno: '', mese: '' };
@@ -4026,8 +4493,9 @@
     // i filtri stanno sopra l'elenco, sotto il box per caricare (chiesto da Franco)
     metti(main, 
       el('div', { class: 'sezione-testa' }, el('h1', {}, T.sez_archivio)),
-      moduloBusteCard(conDocumenti, docs),
-      el('div', { class: 'card' }, moduloCarica(conDocumenti, () => mostraSezione()) || el('p', { class: 'spiega' }, T.solo_lettura)),
+      el('div', { class: 'card' }, moduloCarica(conDocumenti, () => mostraSezione()) || el('p', { class: 'spiega' }, T.solo_lettura),
+        societaPer('ufficio_personale', 'consulente').some(s => s.buste_paga === 'lettura') ? el('p', { class: 'spiega' }, T.buste_in_paghe, ' ',
+          el('button', { class: 'btn link', type: 'button', onclick: () => { location.hash = 'presenze'; } }, T.apri_paghe)) : null),
       el('div', { class: 'card' },
         el('div', { class: 'filtri' },
           selectFiltro(T.societa, T.tutte_aziende, f.societa, societa.filter(s => s.attiva).map(s => [s.id, s.nome]), v => imposta('societa', v)),
@@ -4041,7 +4509,50 @@
 
   // ========================================================== presenze
   let socPresenze = null, mesePresenze = null;
-  let regAperto = null;   // la settimana del registro aperta in Presenze: { soc, pid, lunedi }
+  let regAperto = null;   // la settimana del registro aperta in Paghe: { soc, pid, lunedi }
+  // cosa manca per chiudere il mese di una società: ogni riga è a posto (ok) o dice cosa c'è da fare e dove
+  function cardChiusura(soc, mese, d) {
+    const uff = ha('ufficio_personale', soc), nome = new Date(mese + 'T00:00:00').toLocaleDateString(loc(), { month: 'long' });
+    const passi = [];
+    const passo = (ok, titolo, testo, dove) => passi.push({ ok, titolo, testo, dove });
+    const attese = d.pr.righe.reduce((n, r) => n + Number(r.in_attesa || 0), 0);
+    passo(!attese, T.ferie_e_permessi, attese ? T.paghe_ferie_no(attese, nome) : T.paghe_ferie_ok(nome), uff ? 'fare' : 'richieste');
+    if (d.timb.length) {
+      const n = d.timb.reduce((x, p) => x + Number(p.da_sistemare || 0), 0);
+      passo(!n, T.paghe_giornate, n ? T.paghe_giornate_no(n) : T.paghe_giornate_ok, uff ? 'fare' : null);
+      const ore = d.daFare.settimane.filter(x => x.societa === soc && x.mese === mese).length;
+      if (ore) passo(false, T.paghe_ore, T.paghe_ore_no(ore), 'fare');
+    }
+    const settimane = d.registro.filter(p => p.attivo && p.al_dipendente)
+      .reduce((n, p) => n + (p.da_confermare || []).filter(l => l.slice(0, 7) === mese.slice(0, 7)).length, 0);
+    if (settimane) passo(false, T.reg_titolo, T.paghe_registro_no(settimane), null);
+    const certMese = d.cert.filter(c => c.societa === soc && (c.dal || (c.letto || {}).dal || c.caricato_il).slice(0, 7) === mese.slice(0, 7));
+    const daConf = certMese.filter(c => c.stato === 'da_confermare').length;
+    passo(!daConf, T.paghe_certificati, daConf ? T.paghe_cert_no(daConf) : certMese.length ? T.paghe_cert_ok(certMese.length) : T.paghe_cert_nessuno, uff ? 'fare' : 'richieste');
+    if (uff) {
+      const n = d.note.filter(x => x.societa === soc).length;
+      passo(!n, T.sez_note, n ? T.paghe_note_no(n) : T.paghe_note_ok, 'note');
+    }
+    const mancano = passi.filter(x => !x.ok).length;
+    return el('section', { class: 'card' }, el('h2', {}, mese >= meseCorrente() ? T.paghe_in_corso(maiuscola(nome)) : mancano ? T.paghe_mancano(mancano) : T.paghe_pronto(maiuscola(nome))),
+      passi.map(x => el('div', { class: 'passo' }, el('i', { class: x.ok ? 'ok' : 'no', 'aria-hidden': 'true' }),
+        el('div', {}, el('b', {}, x.titolo), el('small', {}, x.testo)),
+        !x.ok && x.dove ? el('button', { class: 'btn piccolo', type: 'button', 'aria-label': `${T.apri}: ${x.titolo}`,
+          onclick: () => { if (x.dove === 'fare') socFare = soc; if (x.dove === 'richieste') filtroRichieste = 'richiesta'; location.hash = x.dove; } }, T.apri) : null)));
+  }
+  // le buste paga del mese: quante ce ne sono già e, dove il PDF si legge da solo, il caricamento
+  function cardBuste(soc, mese, persone, docs) {
+    const s = societa.find(x => x.id === soc) || {};
+    if (s.buste_paga === 'no') return null;
+    const dip = persone.filter(p => p.societa === soc && p.dipendente && (p.attivo || (p.data_cessazione || '') >= mese) && (p.data_assunzione || mese) <= piuGiorni(piuMesi(mese, 1), -1));
+    const conBusta = new Set(docs.filter(x => x.categoria === 'cedolino' && (x.mese || '').slice(0, 7) === mese.slice(0, 7)
+      && !/tredicesima|quattordicesima/i.test(x.titolo || '')).map(x => x.persona_id));
+    const modulo = moduloBuste(persone.filter(p => p.societa === soc), docs, () => mostraSezione(), soc);
+    return el('section', { class: 'card' }, modulo ? null : el('h2', {}, T.paghe_buste),
+      modulo, el('p', { class: 'spiega' }, T.paghe_buste_n(dip.filter(p => conBusta.has(p.id)).length, dip.length, maiuscola(meseAnno(mese.slice(0, 7))))),
+        el('div', {}, el('button', { class: 'btn link', type: 'button', onclick: () => {
+          Object.assign(filtriArchivio, { societa: soc, persona: '', anno: mese.slice(0, 4), mese: mese.slice(5, 7) }); location.hash = 'archivio'; } }, T.paghe_vedi_buste)));
+  }
   async function vistaPresenze(main) {
     const ammesse = societaPer('ufficio_personale', 'consulente');
     if (!ammesse.length) { metti(main, el('p', { class: 'vuoto' }, T.nessuno)); return; }
@@ -4053,7 +4564,16 @@
       const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - 1);
       mesePresenze = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`;
     }
-    const pr = await rpc('prospetto_presenze', { soc: socPresenze, mese: mesePresenze });
+    const conRegistro = (societa.find(x => x.id === socPresenze) || {}).registro_ore === 'giornaliero';
+    const [pr, timb, cert, note, daFare, registro, persone, docs] = await Promise.all([
+      rpc('prospetto_presenze', { soc: socPresenze, mese: mesePresenze }),
+      rpc('timbrature_elenco', { soc: socPresenze, mese: mesePresenze }),
+      rpc('certificati_elenco', { tutti: true }).catch(() => []),
+      gestore() ? rpc('note_elenco', { solo: 'da_approvare' }).catch(() => []) : [],
+      gestore() ? rpc('timbrature_da_fare').catch(() => ({ fini: [], settimane: [] })) : { fini: [], settimane: [] },
+      conRegistro ? rpc('registro_elenco', { soc: socPresenze }) : [],
+      rpc('persone_elenco'), rpc('documenti_elenco', { pid: null })]);
+    elencoPersone = persone;
     const ident = r => r.codice_fiscale || r.numero_avs || r.numero_ni || r.numero_ssn || '';
     const dettaglio = r => r.assenze.map(a => `${nomeTipo(a.tipo_id, a.tipo)} ${T.dal_al(data(a.dal), data(a.al))}` +
       (a.ore ? ` (${quantita(a.ore, 'ore')})` : a.mezza_giornata ? ` (${T.mezza.toLowerCase()})` : '') +
@@ -4066,11 +4586,13 @@
     if (pr.righe.some(r => Number(r.giorni_timbrature) > 0)) {
       colonne.push(['ore_straordinari', 'straordinari'], ['ore_da_recuperare', 'da_recuperare'], ['ore_mancanti', 'ore_mancanti']);
     }
+    // a video solo le colonne che nel mese hanno qualcosa, e niente zeri; nel file per Excel ci sono tutte
+    const aVideo = colonne.filter(([, k]) => ['ore_contratto', 'lavorate'].includes(k) || pr.righe.some(r => Number(r[k])));
     const righe = pr.righe.map(r => el('tr', {},
-      el('td', {}, el('strong', {}, `${r.cognome} ${r.nome}`), el('span', { class: 'sotto' }, identificativo(r)),
+      el('td', {}, el('strong', {}, `${r.cognome} ${r.nome}`),
         Number(r.in_attesa) ? el('span', { class: 'stato richiesta' }, T.in_attesa(Number(r.in_attesa))) : null),
-      colonne.map(([, k]) => el('td', { class: 'num' }, num(r[k]))),
-      el('td', {}, el('span', { class: 'sotto' }, dettaglio(r)))));
+      aVideo.map(([, k]) => el('td', { class: 'num' }, Number(r[k]) || ['ore_contratto', 'lavorate'].includes(k) ? num(r[k]) : '')),
+      el('td', {}, r.assenze.length ? el('span', { class: 'sotto' }, dettaglio(r)) : null)));
     const esporta = () => {
       const n = v => (v == null ? '' : (L === 'it' ? String(Number(v)).replace('.', ',') : String(Number(v))));
       const csv = [[T.cognome, T.nome,
@@ -4082,8 +4604,8 @@
     // registro delle ore (SA, migrazione 30): per chi vale, quali settimane mancano; si apre la settimana
     // di una persona per vederla o correggerla
     let pannelloRegistro = null;
-    if ((societa.find(x => x.id === socPresenze) || {}).registro_ore === 'giornaliero') {
-      const elenco = await rpc('registro_elenco', { soc: socPresenze });
+    if (conRegistro) {
+      const elenco = registro;
       const sotto = el('div', {});
       const questa = lunediDi(oggi());
       const apri = async (p, l) => {
@@ -4124,23 +4646,23 @@
             onclick: () => apri(p, mancano[0] || (p.inizio > questa ? p.inizio : questa)) }, T.reg_apri) : null));
       });
       pannelloRegistro = [el('div', { class: 'card' }, el('h2', {}, T.reg_titolo), el('p', { class: 'spiega' }, T.reg_elenco_spiega),
-        tabella([T.persona, T.reg_col_attivo, T.reg_col_vede, T.reg_col_mancano, ''], righeReg)), sotto];
+        tabellaSchede([T.persona, T.reg_col_attivo, T.reg_col_vede, T.reg_col_mancano, ''], righeReg)), sotto];
       if (regAperto && regAperto.soc === socPresenze) {
         const p = elenco.find(x => x.persona_id === regAperto.pid);
         if (p && p.attivo) await apri(p, regAperto.lunedi); else regAperto = null;
       }
     }
-    const pannelloTimb = await pannelloTimbrature();
+    const pannelloTimb = await pannelloTimbrature(timb);
     metti(main,
       el('div', { class: 'sezione-testa' },
         el('div', {}, el('h1', {}, T.sez_presenze), el('p', { class: 'spiega' }, T.presenze_spiega)),
-        el('div', { class: 'strumenti' },
-          ammesse.length > 1 ? el('select', { class: 'filtro', 'aria-label': T.societa,
-            onchange: e => { socPresenze = e.target.value; mostraSezione(); } },
-            ammesse.map(s => el('option', { value: s.id, selected: s.id === socPresenze }, s.nome))) : null,
-          selectMese(mesePresenze, e => { mesePresenze = e.target.value; mostraSezione(); }),
-          el('button', { class: 'btn', type: 'button', onclick: esporta, disabled: !pr.righe.length }, T.esporta))),
-      el('div', { class: 'card' }, tabella([T.persona, ...colonne.map(([t]) => ({ t: T[t], c: 'num' })), T.dettaglio], righe)),
+        el('div', { class: 'strumenti' }, selectMese(mesePresenze, e => { mesePresenze = e.target.value; mostraSezione(); }))),
+      ditte(ammesse, socPresenze, id => { socPresenze = id; mostraSezione(); }),
+      el('div', { class: 'due' }, cardChiusura(socPresenze, mesePresenze, { pr, timb, cert, note, daFare, registro }),
+        cardBuste(socPresenze, mesePresenze, persone, docs)),
+      el('div', { class: 'card' }, el('div', { class: 'testa-card' }, el('h2', {}, T.paghe_ore_persona(meseAnno(mesePresenze.slice(0, 7)))),
+        el('button', { class: 'btn', type: 'button', onclick: esporta, disabled: !pr.righe.length }, T.paghe_scarica)),
+      tabellaSchede([T.persona, ...aVideo.map(([t]) => ({ t: T[t], c: 'num' })), T.dettaglio], righe)),
       pannelloTimb,
       pannelloRegistro);
   }
@@ -4157,21 +4679,33 @@
 
   // ========================================================= riepilogo
   let meseRiepilogo = null;
+  const ditteAperte = new Set();
   async function vistaRiepilogo(main) {
     if (!meseRiepilogo) meseRiepilogo = meseCorrente();
     const r = await rpc('riepilogo_direzione', { mese: meseRiepilogo });
-    const righe = r.persone.map(x => el('tr', {},
-      el('td', {}, nomeSocieta(x.societa)), el('td', {}, x.persona),
-      el('td', { class: 'num' }, num(x.ore_contratto)), el('td', { class: 'num' }, num(x.ore_lavorate)),
-      el('td', { class: 'num' }, num(x.ferie_permessi)), el('td', { class: 'num' }, num(x.altre_assenze)),
-      el('td', { class: 'num' }, num(x.ferie_residue)), el('td', { class: 'num' }, num(x.permessi_residui))));
-    metti(main, 
+    const somma = (lista, k) => lista.reduce((n, x) => n + Number(x[k] || 0), 0);
+    const mie = societa.filter(s => r.persone.some(x => x.societa === s.id));
+    const numero = (valore, testo) => el('div', { class: 'card' }, el('strong', {}, valore), el('span', {}, testo));
+    const intest = [T.persona, { t: T.ore_contratto, c: 'num' }, { t: T.ore_lavorate, c: 'num' }, { t: T.ferie_permessi, c: 'num' },
+      { t: T.altre_assenze, c: 'num' }, { t: T.ferie_residue, c: 'num' }, { t: T.permessi_residui, c: 'num' }];
+    metti(main,
       el('div', { class: 'sezione-testa' },
         el('div', {}, el('h1', {}, T.sez_riepilogo), el('p', { class: 'spiega' }, T.riepilogo_spiega)),
         el('div', { class: 'strumenti' }, selectMese(meseRiepilogo, e => { meseRiepilogo = e.target.value; mostraSezione(); }))),
-      el('div', { class: 'card' }, tabella([T.societa, T.persona, { t: T.ore_contratto, c: 'num' }, { t: T.ore_lavorate, c: 'num' },
-        { t: T.ferie_permessi, c: 'num' }, { t: T.altre_assenze, c: 'num' }, { t: T.ferie_residue, c: 'num' },
-        { t: T.permessi_residui, c: 'num' }], righe)));
+      el('div', { class: 'numeri' }, numero(num(r.persone.length), T.rie_persone),
+        numero(num(Math.round(somma(r.persone, 'ore_lavorate'))), T.rie_lavorate(num(Math.round(somma(r.persone, 'ore_contratto'))))),
+        numero(num(Math.round(somma(r.persone, 'ferie_permessi') + somma(r.persone, 'altre_assenze'))), T.rie_assenze),
+        numero(num(Math.round(somma(r.persone, 'ferie_residue'))), T.rie_ferie)),
+      mie.map(s => {
+        const sue = r.persone.filter(x => x.societa === s.id);
+        return el('details', { class: 'card ditta-card', open: mie.length === 1 || ditteAperte.has(s.id) || null,
+          ontoggle: e => { if (e.currentTarget.open) ditteAperte.add(s.id); else ditteAperte.delete(s.id); } },
+        el('summary', {}, el('span', {}, s.nome, el('small', {}, T.rie_societa(sue.length, num(Math.round(somma(sue, 'ore_lavorate'))), num(Math.round(somma(sue, 'ore_contratto'))))))),
+        tabellaSchede(intest, sue.map(x => el('tr', {}, el('td', {}, x.persona),
+          el('td', { class: 'num' }, num(x.ore_contratto)), el('td', { class: 'num' }, num(x.ore_lavorate)),
+          ['ferie_permessi', 'altre_assenze'].map(k => el('td', { class: 'num' }, Number(x[k]) ? num(x[k]) : '')),
+          ['ferie_residue', 'permessi_residui'].map(k => el('td', { class: 'num' }, x[k] == null ? '' : num(x[k])))))));
+      }));
   }
 
   // ========================================================= note spese
@@ -4214,9 +4748,8 @@
   const ivaTesto = (righe, valuta, esente) => [...(righe || []).map(r =>
     `${r.aliquota != null ? num4(r.aliquota) + '%' : '?'}: ${r.imposta != null ? soldi(r.imposta, valuta) : '–'}`),
     esente ? `${T.esente_breve} ${soldi(esente, valuta)}` : null].filter(Boolean).join(' · ');
-  let noteDaApprovare = 0;
-  // migrazione 53: tariffe chilometriche da confermare (ufficio personale) e proprie note da consegnare
-  let tariffeDaConfermare = 0, noteDaConsegnare = 0;
+  // migrazione 53: le proprie note da consegnare
+  let noteDaConsegnare = 0;
   // una nota da aprire appena si arriva alle note spese (dalla pagina delle trasferte)
   let notaDaAprire = null;
   const vaiANota = id => { notaDaAprire = id; if (location.hash === '#spese') mostraSezione(); else location.hash = 'spese'; };
@@ -5130,8 +5663,8 @@
   // conferma della tariffa chilometrica di un veicolo (ufficio personale, migrazione 53)
   function confermaTariffa(v, dopo) {
     const t = el('input', { type: 'number', step: '0.0001', min: '0.0001', max: '9.9999', value: v.tariffa_proposta ?? v.tariffa ?? '',
-      'aria-label': T.tariffa_proposta_lbl, style: 'width:110px' });
-    return el('div', { class: 'azioni-modulo', style: 'margin:4px 0' },
+      'aria-label': T.tariffa_proposta_lbl });
+    return el('div', { class: 'azioni-modulo riga-tariffa', style: 'margin:4px 0' },
       el('span', {}, el('strong', {}, `${v.persona ? v.persona + ' · ' : ''}${v.descrizione}${v.targa ? ' · ' + v.targa : ''}`),
         el('span', { class: 'sotto' }, [v.tariffa != null && v.tariffa_proposta != null ? T.tariffa_attuale(`${num4(v.tariffa)} ${v.valuta}/${v.unita}`) : null,
           Number(v.spese_in_attesa) ? T.spese_in_attesa_n(Number(v.spese_in_attesa)) : null].filter(Boolean).join(' · '))),
@@ -6651,21 +7184,43 @@ tfoot td{border-top:1.5px solid #1f2328;border-bottom:0;font-weight:700}
   }
 
   // ---------------------------------------------- note di tutti (ufficio)
-  let filtroNote = 'da_approvare', socNote = '', meseNote = null, socExport = null;
-  async function vistaNoteUfficio(main) {
+  // la voce «Spese» di Gestione: da approvare | da rimborsare | tutte | commesse | impostazioni (26/12/2026). Il
+  // consulente ha una pagina sola: le note rimborsate in busta paga e il file per Excel
+  let socNote = '', meseNote = null, socExport = null;
+  async function vistaNoteUfficio(main, quale) {
     const soloConsulente = !gestore();
-    // migrazione 53: tariffe da confermare, note non ancora consegnate, giorno di consegna per società
-    const [tariffe, daConsegnare] = soloConsulente ? [[], []]
+    // migrazione 53: tariffe da confermare e note non ancora consegnate, insieme a quelle da approvare
+    const [tariffe, daConsegnare] = soloConsulente || quale !== 'da_approvare' ? [[], []]
       : await Promise.all([rpc('veicoli_da_confermare').catch(() => []), rpc('note_da_consegnare', { tutti: true }).catch(() => [])]);
-    const socUfficio = societaPer('ufficio_personale');
-    let note = await rpc('note_elenco', { solo: soloConsulente ? 'busta_paga' : filtroNote === 'da_approvare' ? 'da_approvare' : null });
+    let note = await rpc('note_elenco', { solo: soloConsulente ? 'busta_paga' : quale === 'da_approvare' ? 'da_approvare' : null });
     // le bozze degli altri non si guardano: sono ancora in lavorazione
     note = note.filter(n => n.stato !== 'bozza' || n.mia);
-    if (!soloConsulente && filtroNote === 'da_rimborsare') note = note.filter(n => n.stato === 'approvata');
-    if (socNote) note = note.filter(n => n.societa === socNote);
+    if (quale === 'da_rimborsare') note = note.filter(n => n.stato === 'approvata');
     const ammesse = societaPer('ufficio_personale', 'consulente');
+    if (socNote && !ammesse.some(s => s.id === socNote)) socNote = '';
+    const diSoc = x => !socNote || x.societa === socNote;
+    const consegna = daConsegnare.filter(diSoc), attese = tariffe.filter(diSoc);
+    metti(main,
+      el('div', { class: 'sezione-testa' }, el('div', {}, el('h1', {}, T.sez_spese_g),
+        el('p', { class: 'spiega' }, soloConsulente ? T.note_spiega_consulente : quale === 'da_rimborsare' ? T.note_spiega_rimborsi : T.note_spiega_ufficio))),
+      ditte(ammesse, socNote, id => { socNote = id; mostraSezione({ silenzioso: true }); }, true),
+      attese.length ? el('div', { class: 'card evidenza' }, el('h3', { style: 'margin-top:0' }, T.tariffe_da_confermare),
+        el('p', { class: 'spiega', style: 'margin:2px 0 8px' }, T.tariffe_spiega),
+        attese.map(v => confermaTariffa(v, () => mostraSezione()))) : null,
+      el('div', { class: 'card' }, tabellaNote(note.filter(diSoc), true)),
+      consegna.length ? el('div', { class: 'card' }, el('h3', {}, `${T.da_consegnare_titolo} (${consegna.length})`),
+        el('p', { class: 'spiega', style: 'margin:2px 0 10px' }, T.da_consegnare_spiega),
+        tabellaSchede([T.persona, T.nota_col, T.mese_col, T.scadenza_col], consegna.map(x => el('tr', {},
+          el('td', {}, el('strong', {}, x.persona), el('span', { class: 'sotto' }, nomeSocieta(x.societa))),
+          el('td', {}, x.titolo || '', el('span', { class: 'sotto' }, `${T.nota_n(x.numero)} · ${T['nota_' + x.stato] || x.stato}`)),
+          el('td', {}, meseAnno(x.mese), el('span', { class: 'sotto' }, T.n_spese(Number(x.spese)))),
+          el('td', {}, x.scadenza ? data(x.scadenza) : '–',
+            x.in_ritardo ? el('span', { class: 'sotto attenzione' }, T.in_ritardo) : null))), T.nessuna_da_consegnare)) : null,
+      (soloConsulente || quale === 'tutte') && ammesse.length ? cardEsportaSpese(ammesse) : null);
+  }
+  function cardEsportaSpese(ammesse) {
     if (!meseNote) meseNote = meseCorrente();
-    if (!ammesse.some(s => s.id === socExport)) socExport = (ammesse.find(s => s.id === 'IT') || ammesse[0] || {}).id;
+    if (!ammesse.some(s => s.id === socExport)) socExport = (ammesse.find(s => s.id === (socNote || 'IT')) || ammesse[0]).id;
     const esporta = async () => {
       try {
         const d = new Date(meseNote + 'T00:00:00'); d.setMonth(d.getMonth() + 1); d.setDate(0);
@@ -6675,38 +7230,20 @@ tfoot td{border-top:1.5px solid #1f2328;border-bottom:0;font-weight:700}
         scaricaCsv(`note-spese-${socExport}-${meseNote.slice(0, 7)}.csv`, righeCsvSpese(righe, true));
       } catch (e) { errore(e); }
     };
-    metti(main, 
-      el('div', { class: 'sezione-testa' },
-        el('div', {}, el('h1', {}, T.sez_note), el('p', { class: 'spiega' }, soloConsulente ? T.note_spiega_consulente : T.note_spiega_ufficio)),
-        el('div', { class: 'strumenti' },
-          soloConsulente ? null : el('select', { class: 'filtro', 'aria-label': T.stato,
-            onchange: e => { filtroNote = e.target.value; mostraSezione(); } },
-            ['da_approvare', 'da_rimborsare', 'tutte'].map(v => el('option', { value: v, selected: v === filtroNote }, T['note_' + v]))),
-          selectFiltro(T.societa, T.tutte_aziende, socNote, societa.filter(s => s.attiva).map(s => [s.id, s.nome]),
-            v => { socNote = v; mostraSezione(); }))),
-      tariffe.length ? el('div', { class: 'card evidenza' }, el('h3', { style: 'margin-top:0' }, T.tariffe_da_confermare),
-        el('p', { class: 'spiega', style: 'margin:2px 0 8px' }, T.tariffe_spiega),
-        tariffe.map(v => confermaTariffa(v, () => mostraSezione()))) : null,
-      el('div', { class: 'card' }, tabellaNote(note, true)),
-      daConsegnare.length ? el('div', { class: 'card' }, el('h3', {}, `${T.da_consegnare_titolo} (${daConsegnare.length})`),
-        el('p', { class: 'spiega', style: 'margin:2px 0 10px' }, T.da_consegnare_spiega),
-        tabella([T.persona, T.nota_col, T.mese_col, T.scadenza_col], daConsegnare.map(x => el('tr', {},
-          el('td', {}, el('strong', {}, x.persona), el('span', { class: 'sotto' }, nomeSocieta(x.societa))),
-          el('td', {}, x.titolo || '', el('span', { class: 'sotto' }, `${T.nota_n(x.numero)} · ${T['nota_' + x.stato] || x.stato}`)),
-          el('td', {}, meseAnno(x.mese), el('span', { class: 'sotto' }, T.n_spese(Number(x.spese)))),
-          el('td', {}, x.scadenza ? data(x.scadenza) : '–',
-            x.in_ritardo ? el('span', { class: 'sotto attenzione' }, T.in_ritardo) : null))), T.nessuna_da_consegnare)) : null,
-      ammesse.length ? el('div', { class: 'card' }, el('h3', {}, T.esporta_spese),
-        el('p', { class: 'spiega', style: 'margin:2px 0 10px' }, T.esporta_spiega),
-        el('div', { class: 'filtri' },
-          ammesse.length > 1 ? el('select', { class: 'filtro', 'aria-label': T.societa, onchange: e => { socExport = e.target.value; } },
-            ammesse.map(s => el('option', { value: s.id, selected: s.id === socExport }, s.nome))) : null,
-          selectMese(meseNote, e => { meseNote = e.target.value; }),
-          el('button', { class: 'btn', type: 'button', onclick: esporta }, T.esporta))) : null,
-      socUfficio.length ? el('div', { class: 'card' }, el('h3', {}, T.consegna_giorno),
+    return el('div', { class: 'card' }, el('h3', {}, T.esporta_spese),
+      el('p', { class: 'spiega', style: 'margin:2px 0 10px' }, T.esporta_spiega),
+      el('div', { class: 'filtri' },
+        ammesse.length > 1 ? el('select', { class: 'filtro', 'aria-label': T.societa, onchange: e => { socExport = e.target.value; } },
+          ammesse.map(s => el('option', { value: s.id, selected: s.id === socExport }, s.nome))) : null,
+        selectMese(meseNote, e => { meseNote = e.target.value; }),
+        el('button', { class: 'btn', type: 'button', onclick: esporta }, T.esporta)));
+  }
+  // il giorno di consegna delle note spese, società per società (migrazione 53)
+  function vistaPreferenzeSpese(main) {
+    metti(main, el('div', { class: 'sezione-testa' }, el('h1', {}, T.sez_spese_g)),
+      el('div', { class: 'card' }, el('h3', {}, T.consegna_giorno),
         el('p', { class: 'spiega', style: 'margin:2px 0 10px' }, T.consegna_spiega),
-        socUfficio.map(x => el('div', { class: 'filtri', style: 'margin:4px 0' },
-          el('span', { style: 'min-width:220px' }, x.nome),
+        el('div', { class: 'dati' }, societaPer('ufficio_personale').map(x => el('label', { class: 'dato' }, el('span', {}, x.nome),
           el('select', { class: 'filtro', 'aria-label': `${T.consegna_giorno} · ${x.nome}`, onchange: async e => {
             try {
               await rpc('note_consegna_imposta', { soc: x.id, giorno: e.target.value ? Number(e.target.value) : null });
@@ -6716,7 +7253,7 @@ tfoot td{border-top:1.5px solid #1f2328;border-bottom:0;font-weight:700}
               mostraSezione();
             } catch (y) { errore(y); }
           } }, el('option', { value: '' }, T.consegna_nessuno),
-            Array.from({ length: 28 }, (_, i) => el('option', { value: String(i + 1), selected: x.note_consegna_giorno === i + 1 }, T.giorno_n(i + 1))))))) : null);
+            Array.from({ length: 28 }, (_, i) => el('option', { value: String(i + 1), selected: x.note_consegna_giorno === i + 1 }, T.giorno_n(i + 1)))))))));
   }
 
   // ============================================================ avvio

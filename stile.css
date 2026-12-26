@@ -591,6 +591,76 @@ tr.scelta td{background:var(--accent-soft)}
 .og-passi{margin:10px 0 0; padding-left:18px; font-size:14px}
 .og-altro .conta, .fondo .conta{display:inline-block; min-width:18px; padding:0 5px; border-radius:9px; background:var(--accent); color:#fff; font-size:11px; line-height:18px; text-align:center; font-weight:600}
 /* la barra in basso: solo sul telefono */
+/* ---------- Gestione (26/12/2026): Da fare, schede, elenchi, paghe, riepilogo ---------- */
+.ditte{display:flex; gap:6px; flex-wrap:wrap; margin:0 0 14px}
+.ditte button{flex:none; min-height:36px; padding:5px 15px; border:1px solid var(--line); border-radius:20px; background:var(--surface);
+  color:var(--ink-2); font-size:14px; cursor:pointer; white-space:nowrap}
+.ditte button:hover{border-color:var(--faint)}
+.ditte button[aria-pressed="true"], .ditte button[aria-current="page"]{background:var(--accent-soft); border-color:var(--accent); color:var(--accent-ink); font-weight:600}
+.ditte button:focus-visible, .voce-lista:focus-visible, .og-testo:focus-visible, .fondo button:focus-visible{outline:2px solid var(--accent); outline-offset:2px}
+.sotto-voci .conta{display:inline-block; min-width:18px; margin-left:6px; padding:0 5px; border-radius:9px; background:var(--accent); color:#fff; font-size:11px; line-height:18px; text-align:center; font-weight:600}
+.sotto-voci{border-bottom:1px solid var(--line); gap:2px; margin-bottom:14px}
+.sotto-voci button{border:0; border-bottom:2px solid transparent; border-radius:0; background:none; color:var(--muted); padding:7px 12px; margin-bottom:-1px}
+.sotto-voci button:hover{color:var(--ink)}
+.sotto-voci button[aria-current="page"]{background:none; border-color:var(--accent)}
+.sotto-voci + .spiega{margin:0 0 14px}
+.quanti{display:inline-block; padding:1px 9px; margin-left:4px; border-radius:12px; background:var(--line-soft); color:var(--muted); font-size:12.5px; font-weight:600; vertical-align:1px}
+.ditta{display:inline-block; padding:0 6px; border:1px solid var(--line); border-radius:6px; color:var(--muted); font-size:11.5px; font-weight:600; vertical-align:1px; white-space:nowrap}
+.due{display:grid; grid-template-columns:minmax(0,1.3fr) minmax(0,1fr); gap:16px; align-items:start}
+.card.urgenti{border-color:var(--neg)}
+.cose, .elenco-voci{padding:0; overflow:hidden}
+.cose h3, .elenco-voci > h2, .elenco-voci > h3{margin:0; padding:14px 18px 10px; font-size:15.5px}
+.urgenti.cose h3{color:var(--neg)}
+.elenco-voci > .spiega{padding:0 18px 10px; margin:0}
+.elenco-voci > .vuoto{padding:0 18px 14px; margin:0}
+.cosa-riga{display:flex; flex-wrap:wrap; align-items:center; gap:10px 16px}
+.cosa-testo{flex:1 1 260px; min-width:0}
+.cosa-testo p small{display:inline; margin-left:8px; font-weight:400}
+.cosa-cosa{display:block; color:var(--ink-2)}
+.cosa-riga small.att{color:var(--warn)} .cosa-riga small.urg{color:var(--neg); font-weight:600}
+.cosa-azioni{display:flex; flex-wrap:wrap; gap:8px}
+.cosa-azioni .btn, .cosa-sotto .btn{justify-content:center; min-height:36px}
+.btn.si{background:var(--pos); border-color:var(--pos); color:#fff}
+:root[data-theme="dark"] .btn.si{color:#0c1a12}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .btn.si{color:#0c1a12}}
+.cosa-sotto{flex-basis:100%; display:flex; flex-wrap:wrap; align-items:flex-end; gap:8px}
+.cosa-sotto input[type="text"]{flex:1 1 220px}
+.cosa-sotto input, .riga-tariffa input{font:inherit; font-size:14px; color:var(--ink); background:var(--surface); border:1px solid var(--line); border-radius:7px; padding:6px 9px; min-height:36px}
+.riga-tariffa input{width:110px}
+.fatto{text-align:center; padding:34px 18px}
+.fatto .spiega{margin:6px auto 0}
+.voce-lista{display:flex; align-items:center; gap:12px; width:100%; min-height:56px; padding:9px 18px; border:0; border-top:1px solid var(--line-soft); background:none; color:var(--ink); text-align:left; cursor:pointer}
+.voce-lista:hover{background:var(--surface-2)}
+.voce-lista > span:first-child{flex:1; min-width:0; overflow-wrap:anywhere}
+.voce-lista small{display:block; color:var(--muted); font-size:13px}
+.voce-lista .segni{display:flex; flex-wrap:wrap; justify-content:flex-end; gap:4px; flex:0 1 auto; max-width:50%}
+.voce-lista .quando{color:var(--muted); font-size:13.5px; white-space:nowrap}
+.voce-lista.spenta strong{color:var(--muted); font-weight:500}
+.cerca{display:block; width:100%; min-height:44px; margin:0 0 12px; padding:8px 14px; border:1px solid var(--line); border-radius:12px; background:var(--surface); color:var(--ink); font-size:16px}
+.dati{margin:6px 0 0}
+.dato{display:flex; justify-content:space-between; align-items:baseline; gap:14px; padding:9px 0; border-top:1px solid var(--line-soft)}
+.dato:first-child{border-top:0}
+.dato > span{flex:none; max-width:50%; color:var(--muted); font-size:13.5px}
+.dato > b{font-weight:600; text-align:right; overflow-wrap:anywhere; min-width:0}
+.dato > b small{display:block; color:var(--muted); font-weight:400; font-size:12.5px}
+.dato select{width:auto}
+.passo{display:flex; align-items:center; gap:12px; padding:10px 0; border-top:1px solid var(--line-soft)}
+.passo > div{flex:1; min-width:0}
+.passo b{display:block} .passo small{display:block; color:var(--muted); font-size:13px}
+.passo i{flex:none; display:grid; place-items:center; width:24px; height:24px; border-radius:50%; font-style:normal; font-size:14px; font-weight:700}
+.passo i.ok{background:var(--pos-soft); color:var(--pos)} .passo i.ok::before{content:"✓"}
+.passo i.no{background:var(--warn-soft); color:var(--warn)} .passo i.no::before{content:"!"}
+.testa-card{display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px 16px; margin:0 0 10px}
+.testa-card h2{margin:0}
+.numeri{display:grid; grid-template-columns:repeat(4, minmax(0,1fr)); gap:12px; margin:0 0 16px}
+.numeri .card{margin:0}
+.numeri strong{display:block; font-size:26px; line-height:1.2; font-variant-numeric:tabular-nums} .numeri span{color:var(--muted); font-size:13px}
+.ditta-card > summary{display:flex; align-items:center; justify-content:space-between; gap:12px; list-style:none; color:var(--ink)}
+.ditta-card > summary::-webkit-details-marker{display:none}
+.ditta-card > summary::after{content:"›"; color:var(--muted); font-size:20px; transition:transform .15s}
+.ditta-card[open] > summary::after{transform:rotate(90deg)}
+.ditta-card > summary small{display:block; color:var(--muted); font-weight:400; font-size:13px}
+
 .fondo{display:none}
 form.card{scroll-margin-top:110px}
 @media (max-width:760px){
@@ -608,8 +678,19 @@ form.card{scroll-margin-top:110px}
   .fondo-icona .semaforo{position:absolute; top:-2px; right:-9px; margin:0}
   .fondo-icona .semaforo.s-niente, .fondo-icona .semaforo.s-fuori{display:none}
   .fondo-icona .conta{position:absolute; top:-6px; left:14px}
-  .con-fondo .schede, .con-fondo #esci{display:none}
+  .con-fondo .schede, .con-altro #esci{display:none}
   .con-fondo main{padding-bottom:86px}
+  .ditte{flex-wrap:nowrap; overflow-x:auto; scrollbar-width:none; margin-left:-16px; margin-right:-16px; padding:2px 16px}
+  .ditte::-webkit-scrollbar{display:none}
+  .ditte button{min-height:40px}
+  .pannello .ditte{margin-left:0; margin-right:0; padding:0}
+  .due{grid-template-columns:minmax(0,1fr); gap:0}
+  .numeri{grid-template-columns:1fr 1fr; gap:10px}
+  .cosa-azioni{flex-basis:100%} .cosa-azioni .btn{flex:1}
+  .voce-lista{flex-wrap:wrap; row-gap:6px} .voce-lista > span:first-child{flex:1 1 60%}
+  .voce-lista .segni{max-width:none; justify-content:flex-start}
+  .cosa-sotto input, .riga-tariffa input{font-size:16px; min-height:44px}
+  .testa-card .btn{width:100%; justify-content:center}
   .con-fondo .avviso{bottom:70px; width:max-content}
   .con-fondo .striscia-novita{bottom:124px}
   .avviso{font-size:14.5px}
